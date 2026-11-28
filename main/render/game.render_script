@@ -22,7 +22,8 @@ function update(self)
 	render.clear(self.clear)
 
 	-- 3D blocks
-	local proj = vmath.matrix4_perspective(cfg.FOV, w / h, cfg.NEAR, cfg.FAR)
+	local proj = vmath.matrix4_translation(vmath.vector3(0, -cfg.view_shift(w, h), 0))
+		* vmath.matrix4_perspective(cfg.FOV, w / h, cfg.NEAR, cfg.FAR)
 	render.set_view(self.view)
 	render.set_projection(proj)
 	render.disable_state(graphics.STATE_BLEND)

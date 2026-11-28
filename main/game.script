@@ -232,18 +232,18 @@ local function clear_board(self)
 	self.cube = nil
 end
 
-local function fit_scale(self)
-	local w, h = window.get_size()
-	local half_h = cfg.DIST * math.tan(cfg.FOV / 2)
-	local half = math.min(half_h, half_h * w / h)
-	local radius = self.n * math.sqrt(3) / 2
-	return 0.85 * half / radius
-end
-
 -- World units per screen pixel in the plane of the cube's centre.
 local function world_per_pixel()
 	local _, h = window.get_size()
 	return 2 * cfg.DIST * math.tan(cfg.FOV / 2) / h
+end
+
+-- Fit the cube in the play area: the screen below the score (the render script centres the view there).
+local function fit_scale(self)
+	local w, h = window.get_size()
+	local half = math.min(w, h - cfg.hud_top_px(w, h)) / 2 * world_per_pixel()
+	local radius = self.n * math.sqrt(3) / 2
+	return 0.85 * half / radius
 end
 
 -- Apply zoom (on top of the fit scale) and pan to the pivot. The pan is kept
@@ -307,7 +307,7 @@ end
 local function local_ray(self, sx, sy)
 	local w, h = window.get_size()
 	local t = math.tan(cfg.FOV / 2)
-	local nx, ny = sx / w * 2 - 1, sy / h * 2 - 1
+	local nx, ny = sx / w * 2 - 1, sy / h * 2 - 1 + cfg.view_shift(w, h) -- undo the render's lens shift
 	local dir = vmath.vector3(nx * t * w / h, ny * t, -1)
 	local inv = vmath.conj(self.rot)
 	local origin = vmath.rotate(inv, vmath.vector3(0, 0, cfg.DIST) - self.pan) / (self.scale * self.zoom)
