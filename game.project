@@ -1,6 +1,6 @@
 [project]
 title = Exit Line
-version = 0.4.1
+version = 0.5.0
 
 [bootstrap]
 main_collection = /main/main.collectionc
@@ -22,7 +22,7 @@ max_count = 1024
 
 [android]
 package = io.github.gianmichaeld.exitline
-version_code = 6
+version_code = 7
 
 [exitline]
 # Line complexity (float). 1.0 = default; higher = more, longer lines; lower = shorter.
