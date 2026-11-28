@@ -1,0 +1,4 @@
+sound: "/main/sfx/lose.ogg"
+looping: 0
+group: "sfx"
+gain: 0.6

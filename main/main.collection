@@ -7,6 +7,10 @@ instances {
   id: "hud"
   prototype: "/main/hud/hud.go"
 }
+instances {
+  id: "sfx"
+  prototype: "/main/sfx/sfx.go"
+}
 embedded_instances {
   id: "pivot"
   data: ""

@@ -1,0 +1,31 @@
+-- Sound effects player. Anyone can post:
+--   msg.post("/sfx#sfx", "play", { name = "exit", speed = 1.2 })
+--   msg.post("/sfx#sfx", "toggle")   -- sound on/off, saved; replies "sound" to the HUD
+-- Sounds: exit, bump, win, lose, hint, menu_open, menu_close, tap (see sfx.go).
+-- Clips from "Menu SFX" by Kevin Fowler, CC BY (see CREDITS.md).
+
+local SETTINGS_FILE = sys.get_save_file("exitline", "settings")
+local HUD = "/hud#hud"
+
+local function load_on()
+	local data = sys.load(SETTINGS_FILE)
+	if data and data.sound ~= nil then return data.sound end
+	return true
+end
+
+function init(self)
+	self.on = load_on()
+	msg.post(HUD, "sound", { on = self.on })
+end
+
+function on_message(self, message_id, message)
+	if message_id == hash("play") then
+		if self.on then
+			sound.play("#" .. message.name, { speed = message.speed or 1 })
+		end
+	elseif message_id == hash("toggle") then
+		self.on = not self.on
+		sys.save(SETTINGS_FILE, { sound = self.on })
+		msg.post(HUD, "sound", { on = self.on })
+	end
+end

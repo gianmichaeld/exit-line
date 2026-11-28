@@ -1,0 +1,4 @@
+sound: "/main/sfx/menu_open.ogg"
+looping: 0
+group: "sfx"
+gain: 0.5

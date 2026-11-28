@@ -12,6 +12,7 @@ local ZOOM_OUT = hash("zoom_out")
 local MIN_ZOOM, MAX_ZOOM = 0.7, 4.0
 local PIVOT = "/pivot"
 local HUD = "/hud#hud"
+local SFX = "/sfx#sfx"
 local SAVE_FILE = sys.get_save_file("exitline", "progress")
 local POSITION = hash("position")
 local NORMAL = hash("normal")
@@ -212,6 +213,10 @@ end
 -- Level
 ---------------------------------------------------------------------------
 
+local function play_sfx(name, speed)
+	msg.post(SFX, "play", { name = name, speed = speed })
+end
+
 local function send_state(self)
 	msg.post(HUD, "state", { level = self.level, lives = self.lives, score = self.score })
 end
@@ -346,8 +351,10 @@ local function finish(self, won)
 		if won then
 			self.level_start_score = self.score
 			save_progress(self.level + 1, self.score)
+			play_sfx("win")
 			msg.post(HUD, "won", { level = self.level, best_combo = self.best_combo, score = self.score })
 		else
+			play_sfx("lose")
 			msg.post(HUD, "lost", { level = self.level })
 		end
 	end)
@@ -369,6 +376,7 @@ local function try_move(self, a)
 		self.best_combo = math.max(self.best_combo, self.combo)
 		self.score = self.score + POINTS_PER_ARROW * self.combo
 		if self.combo >= 2 then msg.post(HUD, "combo", { count = self.combo }) end
+		play_sfx("exit", math.min(1.6, 1 + 0.07 * (self.combo - 1))) -- rises with the combo
 		a.anim = { kind = "exit", t = 0 }
 		self.moving[a] = true
 		self.left = self.left - 1
@@ -382,6 +390,7 @@ local function try_move(self, a)
 		go.animate(a.mesh.url, "tint", go.PLAYBACK_ONCE_FORWARD, a.color, go.EASING_LINEAR, 0.7)
 		if self.combo >= 2 then msg.post(HUD, "combo_break") end
 		self.combo = 0
+		play_sfx("bump")
 		self.lives = self.lives - 1
 		send_state(self)
 		if self.lives <= 0 then finish(self, false) end
@@ -395,6 +404,7 @@ local function show_hint(self)
 			go.cancel_animations(a.mesh.url, "tint")
 			go.set(a.mesh.url, "tint", a.color)
 			go.animate(a.mesh.url, "tint", go.PLAYBACK_ONCE_PINGPONG, HINT_TINT, go.EASING_INOUTSINE, 0.5)
+			play_sfx("hint")
 			return
 		end
 	end

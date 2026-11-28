@@ -12,7 +12,7 @@ Every level is generated procedurally and is guaranteed to be solvable.
 - **Drag** to rotate the cube
 - **Tap** an arrow to send it
 - **Pinch** to zoom, **two-finger drag** to pan
-- **☰ menu** (top right): Restart, Hint
+- **☰ menu** (top right): Resume, Hint, Restart, Sound on/off
 
 ## Scoring
 
@@ -68,10 +68,13 @@ Override them for a single build: `COMPLEXITY=1.5 DENSITY=0.9 ./build-android.sh
 | `main/hud/hud.gui_script` | Lives, score, combo, menu, win/lose screens |
 | `main/render/game.render_script` | Render pipeline |
 | `main/mesh/` | Flat-shaded material and the runtime mesh template |
+| `main/sfx/` | Sound effects and the `sfx.script` player (sound on/off is saved) |
 
 ## License
 
 The game's source code is licensed under the [GNU GPL v3.0](LICENSE).
+
+Sound effects are "Menu SFX" by Kevin Fowler, licensed CC BY; see [CREDITS.md](CREDITS.md).
 
 The Defold engine is distributed under the
 [Defold License](https://defold.com/license/) (Apache 2.0 based, with an

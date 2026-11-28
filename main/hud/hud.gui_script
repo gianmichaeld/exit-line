@@ -3,6 +3,7 @@
 
 local TOUCH = hash("touch")
 local GAME = "/game#game"
+local SFX = "/sfx#sfx"
 local FONT = "ui"
 
 local INK = vmath.vector4(0.95, 0.96, 1.0, 1)
@@ -19,6 +20,10 @@ local COMBO_COLORS = {
 	{ 5, vmath.vector4(1.0, 0.42, 0.42, 1) },
 	{ 8, vmath.vector4(0.85, 0.55, 1.0, 1) },
 }
+
+local function play_sfx(name)
+	msg.post(SFX, "play", { name = name })
+end
 
 local function text(str, pos, scale, parent)
 	local n = gui.new_text_node(pos, str)
@@ -89,6 +94,7 @@ function init(self)
 	self.resume_btn = button("Resume", vmath.vector3(0, 60, 0), vmath.vector3(380, 110, 0), BTN_MAIN, nil, self.menu)
 	self.hint_btn = button("Hint", vmath.vector3(0, -80, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
 	self.restart_btn = button("Restart", vmath.vector3(0, -220, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
+	self.sound_btn, self.sound_label = button("Sound: On", vmath.vector3(0, -360, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
 	gui.set_enabled(self.menu, false)
 	self.level, self.score_target = 1, 0
 
@@ -127,6 +133,9 @@ end
 local function set_menu(self, open)
 	if open then
 		gui.set_text(self.menu_sub, "Level " .. self.level .. "   Score " .. self.score_target)
+	end
+	if gui.is_enabled(self.menu) ~= open then
+		play_sfx(open and "menu_open" or "menu_close")
 	end
 	gui.set_enabled(self.menu, open)
 	msg.post(GAME, "menu", { open = open }) -- pauses the idle score drain
@@ -167,6 +176,8 @@ function on_message(self, message_id, message)
 		show_overlay(self, "Out of lives", "Try again", "restart")
 	elseif message_id == hash("combo") then
 		show_combo(self, message.count)
+	elseif message_id == hash("sound") then
+		gui.set_text(self.sound_label, message.on and "Sound: On" or "Sound: Off")
 	elseif message_id == hash("combo_break") then
 		hide_combo(self, true)
 	end
@@ -185,6 +196,7 @@ function on_input(self, action_id, action)
 	if action_id ~= TOUCH then return false end
 	if gui.is_enabled(self.overlay) then
 		if action.released and gui.pick_node(self.overlay_btn, action.x, action.y) then
+			play_sfx("tap")
 			msg.post(GAME, self.overlay_action)
 		end
 		return true -- the overlay blocks the board
@@ -202,9 +214,14 @@ function on_input(self, action_id, action)
 		-- Only the buttons (and the menu button) close it; the backdrop ignores taps.
 		local close = true
 		if gui.pick_node(self.restart_btn, x, y) then
+			play_sfx("tap")
 			msg.post(GAME, "restart")
 		elseif gui.pick_node(self.hint_btn, x, y) then
-			msg.post(GAME, "hint")
+			msg.post(GAME, "hint") -- the game plays the hint sound
+		elseif gui.pick_node(self.sound_btn, x, y) then
+			msg.post(SFX, "toggle")
+			play_sfx("tap") -- audible only when turning sound on
+			close = false
 		elseif not gui.pick_node(self.resume_btn, x, y) and not gui.pick_node(self.menu_btn, x, y) then
 			close = false
 		end
