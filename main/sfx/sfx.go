@@ -15,10 +15,6 @@ components {
   component: "/main/sfx/win.sound"
 }
 components {
-  id: "hint"
-  component: "/main/sfx/hint.sound"
-}
-components {
   id: "menu_open"
   component: "/main/sfx/menu_open.sound"
 }

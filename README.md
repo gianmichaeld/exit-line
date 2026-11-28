@@ -12,7 +12,8 @@ Every level is generated procedurally and is guaranteed to be solvable.
 - **Drag** to rotate the cube
 - **Tap** an arrow to send it
 - **Pinch** to zoom, **two-finger drag** to pan
-- **☰ menu** (top right): Resume, Hint, Restart, Sound on/off
+- **☰ menu** (top right): Resume, Levels, Restart, Sound on/off, Online scores (shows your initials when on)
+- **Levels**: replay any level you've beaten (with your best score), or jump back to your furthest level
 
 ## Scoring
 
@@ -22,9 +23,27 @@ Each arrow is worth 10 points times its place in a combo. Tap the next arrow
 while the previous one is still flying off to keep the combo going:
 a 4-arrow combo scores 10 + 20 + 30 + 40 = 100 points instead of 40.
 
-A blocked tap costs 1% of your current score, rounded up, and always at
-least 1 point (so a miss at 0 goes below zero). While you wait between moves,
+A blocked tap costs 1% of your current score, rounded up, and at least
+1 point. The score never goes below zero. While you wait between moves,
 a positive score drains by 1 point per second.
+
+## Online scores
+
+Off by default. While they're off, the game offers them at every start and after each cleared
+level, and from the ☰ menu. Turning them on asks for your initials: three letters, like old arcade
+games (required; they're shown on the leaderboards). Each cleared level's score is then sent to
+[exit-line-svc](https://github.com/gianmichaeld/exit-line-svc) and ranked against everyone's
+best for that level. The level-clear screen shows your rank (top 50). The leaderboards are
+public files at `https://scores.exit-line.net/v{gen}/{level}.json`, where `gen` is the level
+generator's version (`VERSION` in `main/levelgen.lua`; raise it whenever a change alters any board).
+
+What's sent: your initials, a random player ID (made by the server the first time, with a token
+that proves the ID is yours), the generator version, level, score, game version, and a replay (the
+time and arrow of each tap). No real name, account, device ID or location. The ID and token are kept only in
+the app's private storage; clearing the app's data starts you as a new anonymous player. Scores
+that can't be sent (offline) are kept and retried.
+
+During the pre-release, scores are not verified on the server.
 
 ## Building
 
@@ -71,6 +90,7 @@ Override them for a single build: `COMPLEXITY=1.5 DENSITY=0.9 ./build-android.sh
 |---|---|
 | `main/levelgen.lua` | Level generation, solvability and shape-rule checks (pure Lua) |
 | `main/game.script` | Board meshes, input (rotate, tap, pinch), animation, scoring |
+| `main/online.lua` | Online scores: opt-in, player ID/token, sending scores and retrying |
 | `main/hud/hud.gui_script` | Score and its effects, combo, menu, level-clear screen |
 | `main/render/game.render_script` | Render pipeline |
 | `main/mesh/` | Flat-shaded material and the runtime mesh template |

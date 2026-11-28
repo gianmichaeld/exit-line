@@ -4,6 +4,7 @@
 
 local cfg = require "main.camera_cfg"
 local levelgen = require "main.levelgen"
+local online = require "main.online"
 
 local TOUCH = hash("touch")
 local TOUCH_MULTI = hash("touch_multi")
@@ -17,7 +18,7 @@ local SAVE_FILE = sys.get_save_file("exitline", "progress")
 local POSITION = hash("position")
 local NORMAL = hash("normal")
 
-local MISS_PENALTY_PERCENT = 1 -- a blocked tap costs this % of the current score, rounded up, at least 1
+local MISS_PENALTY_PERCENT = 1 -- a blocked tap costs this % of the current score, rounded up, at least 1 (never below 0)
 local POINTS_PER_ARROW = 10 -- times the arrow's place in a combo (x1, x2, x3, ...)
 local IDLE_DECAY_PER_SEC = 1 -- score lost per second while waiting for the next tap
 -- Build setting from game.project [exitline] complexity: higher = more, longer lines.
@@ -25,6 +26,7 @@ local COMPLEXITY = sys.get_config_number("exitline.complexity", 1.0)
 -- Build setting [exitline] density: share of cells covered by lines (1.0 = every cell).
 local DENSITY = sys.get_config_number("exitline.density", 0.97)
 local TAP_SLOP = 12 -- pixels a press can move and still count as a tap
+local MAX_REPLAY_TAPS = 500 -- longer replays aren't sent (keeps posts and the save file small)
 
 -- Arrow shape, in cell units
 local LINE_W = 0.22
@@ -38,7 +40,6 @@ local CUBE_COLORS = {
 	vmath.vector4(0.94, 0.92, 0.97, 1), vmath.vector4(0.92, 0.96, 0.92, 1),
 }
 local BUMP_TINT = vmath.vector4(1.0, 0.2, 0.2, 1)
-local HINT_TINT = vmath.vector4(1.0, 1.0, 1.0, 1)
 
 local FACE = {}
 for f, fr in ipairs(levelgen.FACES) do
@@ -266,6 +267,9 @@ local function start_level(self, level)
 	self.combo, self.best_combo = 0, 0
 	self.idle_time = 0
 	self.locked = false
+	-- Replay for online scores: every accepted tap as { seconds since start, face, head i, head j }.
+	self.replay, self.level_start = {}, socket.gettime()
+	self.pending_win = nil
 	self.level_reached = math.max(self.level_reached or level, level) -- replays never lower progress
 	save_progress(self)
 
@@ -354,11 +358,18 @@ local function finish(self)
 		local previous = self.bests[self.level]
 		local new_best = previous == nil or self.score > previous
 		if new_best then self.bests[self.level] = self.score end
-		self.level_reached = self.level + 1
+		self.level_reached = math.max(self.level_reached, self.level + 1) -- replaying an old level never lowers progress
 		save_progress(self)
 		play_sfx("win")
 		msg.post(HUD, "won", { level = self.level, best_combo = self.best_combo, score = self.score,
-			best = self.bests[self.level], new_best = new_best and previous ~= nil })
+			best = self.bests[self.level], new_best = new_best and previous ~= nil, online = online.is_on() })
+		local replay = #self.replay <= MAX_REPLAY_TAPS and { v = 1, taps = self.replay } or nil
+		if online.is_on() then
+			online.submit(self.level, self.score, replay)
+		else
+			-- The HUD offers online scores on the clear screen; if accepted, this score is sent.
+			self.pending_win = { level = self.level, score = self.score, replay = replay }
+		end
 	end)
 end
 
@@ -366,6 +377,10 @@ local function try_move(self, a)
 	self.idle_time = 0 -- a tap restarts the idle countdown
 	if a.anim and a.anim.kind == "exit" then return end
 	local head = a.cells[#a.cells]
+	if #self.replay < MAX_REPLAY_TAPS + 1 then
+		local t = math.floor((socket.gettime() - self.level_start) * 100 + 0.5) / 100
+		self.replay[#self.replay + 1] = { t, a.face, head[1], head[2] }
+	end
 	local k = levelgen.blocker_distance(self.occ[a.face], self.n, head[1], head[2], a.dir)
 	if not k then
 		for _, c in ipairs(a.cells) do self.occ[a.face][levelgen.key(c[1], c[2])] = nil end
@@ -393,24 +408,11 @@ local function try_move(self, a)
 		if self.combo >= 2 then msg.post(HUD, "combo_break") end
 		self.combo = 0
 		play_sfx("bump")
-		-- No lives: a miss costs a share of the current score, rounded up and
-		-- never less than 1 (so a miss at 0 takes the score below zero).
-		local penalty = math.max(1, math.ceil(math.max(0, self.score) * MISS_PENALTY_PERCENT / 100))
-		self.score = self.score - penalty
+		-- No lives: a miss costs a share of the current score, rounded up and at
+		-- least 1, but the score never goes below zero (a miss at 0 costs nothing).
+		local penalty = math.max(1, math.ceil(self.score * MISS_PENALTY_PERCENT / 100))
+		self.score = math.max(0, self.score - penalty)
 		send_state(self, "miss")
-	end
-end
-
-local function show_hint(self)
-	for a in pairs(self.arrows) do
-		local head = a.cells[#a.cells]
-		if not a.anim and not levelgen.blocker_distance(self.occ[a.face], self.n, head[1], head[2], a.dir) then
-			go.cancel_animations(a.mesh.url, "tint")
-			go.set(a.mesh.url, "tint", a.color)
-			go.animate(a.mesh.url, "tint", go.PLAYBACK_ONCE_PINGPONG, HINT_TINT, go.EASING_INOUTSINE, 0.5)
-			play_sfx("hint")
-			return
-		end
 	end
 end
 
@@ -427,6 +429,9 @@ function init(self)
 	local level, bests = load_progress()
 	self.bests = bests
 	start_level(self, level)
+	online.init() -- tells the HUD the setting and sends any scores still waiting
+	-- While online scores are off, offer them at every start.
+	if not online.is_on() then msg.post(HUD, "online_prompt", { reason = "start" }) end
 end
 
 -- Exit easing, like a slingshot: ease back to the pulled-back point, then
@@ -489,15 +494,33 @@ function update(self, dt)
 	end
 end
 
-function on_message(self, message_id, message)
+function on_message(self, message_id, message, sender)
 	if message_id == hash("menu") then
 		self.paused = message.open
 	elseif message_id == hash("restart") then
 		start_level(self, self.level)
 	elseif message_id == hash("next") then
 		start_level(self, self.level + 1)
-	elseif message_id == hash("hint") then
-		if not self.locked then show_hint(self) end
+	elseif message_id == hash("online_enable") then
+		-- From the online-scores panel: turn on with these initials, and send the level just cleared
+		-- if the panel was offered on its clear screen.
+		online.enable(message.name)
+		local w = self.pending_win
+		self.pending_win = nil
+		if w then online.submit(w.level, w.score, w.replay) end
+	elseif message_id == hash("levels") then
+		-- Level select (pause menu) asks for one page: every beaten level plus the furthest one
+		-- unlocked (level_reached). Bests are sent per page to keep the message small.
+		local first, count = message.first, message.count
+		local bests = {}
+		for k = 1, count do bests[k] = self.bests[first + k - 1] or -1 end
+		msg.post(sender, "levels", { first = first, reached = self.level_reached, current = self.level, bests = bests })
+	elseif message_id == hash("goto") then
+		if message.level >= 1 and message.level <= self.level_reached then start_level(self, message.level) end
+	elseif message_id == hash("online_disable") then
+		online.disable()
+	elseif message_id == hash("online_decline") then
+		self.pending_win = nil
 	end
 end
 

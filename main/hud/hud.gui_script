@@ -5,6 +5,8 @@ local TOUCH = hash("touch")
 local GAME = "/game#game"
 local SFX = "/sfx#sfx"
 local FONT = "ui"
+local ITCH_URL = "https://gianmichaeld.itch.io/exit-line"
+local VERSION = sys.get_config_string("project.version", "")
 
 local INK = vmath.vector4(0.95, 0.96, 1.0, 1)
 local BTN = vmath.vector4(0.24, 0.28, 0.38, 1)
@@ -70,6 +72,126 @@ local function top_right(n)
 	gui.set_xanchor(n, gui.ANCHOR_RIGHT)
 end
 
+-- Level select -------------------------------------------------------------
+-- From the pause menu: every beaten level, plus the furthest one unlocked (highlighted). Levels
+-- not yet reached aren't shown. The game sends one page at a time, with each level's best score.
+
+local LEVELS_PER_PAGE = 25 -- 5 x 5
+local BTN_CURRENT = vmath.vector4(0.36, 0.42, 0.56, 1)
+
+local function build_levels(self, W, H)
+	local p = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
+	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 0.96))
+	self.levels = p
+	text("Levels", vmath.vector3(0, 380, 0), 1.1, p)
+	self.level_tiles = {}
+	for k = 1, LEVELS_PER_PAGE do
+		local c, r = (k - 1) % 5, math.floor((k - 1) / 5)
+		local tile = gui.new_box_node(vmath.vector3((c - 2) * 130, 250 - r * 118, 0), vmath.vector3(112, 100, 0))
+		gui.set_parent(tile, p)
+		local num = text("", vmath.vector3(0, 14, 0), 0.8, tile)
+		local best = text("", vmath.vector3(0, -30, 0), 0.36, tile)
+		gui.set_color(best, vmath.vector4(INK.x, INK.y, INK.z, 0.75))
+		self.level_tiles[k] = { box = tile, num = num, best = best }
+	end
+	self.levels_prev = button("<", vmath.vector3(-200, -350, 0), vmath.vector3(100, 90, 0), BTN, nil, p)
+	self.levels_next = button(">", vmath.vector3(200, -350, 0), vmath.vector3(100, 90, 0), BTN, nil, p)
+	self.levels_page_text = text("", vmath.vector3(0, -350, 0), 0.6, p)
+	self.levels_back = button("Back", vmath.vector3(0, -480, 0), vmath.vector3(460, 96, 0), BTN_MAIN, nil, p)
+	gui.set_enabled(p, false)
+end
+
+local function request_levels_page(self, page)
+	self.levels_page = page
+	msg.post(GAME, "levels", { first = page * LEVELS_PER_PAGE + 1, count = LEVELS_PER_PAGE })
+end
+
+local function render_levels(self, m)
+	self.levels_reached = m.reached
+	local pages = math.max(1, math.ceil(m.reached / LEVELS_PER_PAGE))
+	gui.set_text(self.levels_page_text, (self.levels_page + 1) .. " / " .. pages)
+	gui.set_enabled(self.levels_prev, self.levels_page > 0)
+	gui.set_enabled(self.levels_next, self.levels_page + 1 < pages)
+	for k, t in ipairs(self.level_tiles) do
+		local n = m.first + k - 1
+		t.level = n <= m.reached and n or nil
+		gui.set_enabled(t.box, t.level ~= nil)
+		if t.level then
+			gui.set_text(t.num, tostring(n))
+			local best = m.bests[k] or -1
+			gui.set_text(t.best, best >= 0 and tostring(best) or (n == m.reached and "NEW" or ""))
+			gui.set_color(t.box, n == m.reached and BTN_MAIN or (n == m.current and BTN_CURRENT or BTN))
+		end
+	end
+end
+
+-- Online-scores panel ------------------------------------------------------
+-- Asks to turn on online scores and takes the player's initials, arcade style: three letter
+-- slots, each with an up and a down arrow. Opened at start (while online scores are off), from the
+-- pause menu, and on the level-clear screen. Built last, so it draws over the menu and clear screen.
+
+local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+local SLOT_X = { -120, 0, 120 }
+
+-- A "^" (or "v") drawn from two bars, with an invisible box around it as the tap target.
+local function chevron(pos, up, parent)
+	local hit = gui.new_box_node(pos, vmath.vector3(110, 80, 0))
+	gui.set_color(hit, vmath.vector4(0, 0, 0, 0))
+	gui.set_parent(hit, parent)
+	for side = -1, 1, 2 do
+		local bar = gui.new_box_node(vmath.vector3(side * 13, 0, 0), vmath.vector3(36, 9, 0))
+		gui.set_rotation(bar, vmath.vector3(0, 0, (up and -1 or 1) * side * 40))
+		gui.set_color(bar, BTN_MAIN)
+		gui.set_inherit_alpha(bar, false)
+		gui.set_parent(bar, hit)
+	end
+	return hit
+end
+
+local function build_online_prompt(self, W, H)
+	local p = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
+	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 0.94))
+	self.prompt = p
+	text("Online scores", vmath.vector3(0, 380, 0), 1.0, p)
+	local body = text("Put your best scores on the\nworld leaderboard for each level?", vmath.vector3(0, 290, 0), 0.55, p)
+	gui.set_line_break(body, true)
+	gui.set_size(body, vmath.vector3(1200, 140, 0))
+	local label = text("YOUR INITIALS", vmath.vector3(0, 195, 0), 0.5, p)
+	gui.set_color(label, vmath.vector4(INK.x, INK.y, INK.z, 0.7))
+	self.prompt_slots = {}
+	for k, x in ipairs(SLOT_X) do
+		local box = gui.new_box_node(vmath.vector3(x, 40, 0), vmath.vector3(96, 120, 0))
+		gui.set_color(box, BTN)
+		gui.set_parent(box, p)
+		local letter = text("A", vmath.vector3(0, 0, 0), 1.7, box)
+		self.prompt_slots[k] = {
+			box = box, letter = letter, index = 1,
+			up = chevron(vmath.vector3(x, 150, 0), true, p),
+			down = chevron(vmath.vector3(x, -70, 0), false, p),
+		}
+	end
+	local note = text("Sends your scores, initials and a random ID to exit-line.net", vmath.vector3(0, -150, 0), 0.38, p)
+	gui.set_color(note, vmath.vector4(INK.x, INK.y, INK.z, 0.6))
+	self.prompt_on_btn = button("Turn on", vmath.vector3(0, -260, 0), vmath.vector3(460, 110, 0), BTN_MAIN, nil, p)
+	self.prompt_no_btn = button("Not now", vmath.vector3(0, -400, 0), vmath.vector3(460, 110, 0), BTN, nil, p)
+	gui.set_enabled(p, false)
+end
+
+local function prompt_initials(self)
+	local s = ""
+	for _, slot in ipairs(self.prompt_slots) do s = s .. ALPHABET:sub(slot.index, slot.index) end
+	return s
+end
+
+local function set_slot(slot, index)
+	slot.index = (index - 1) % #ALPHABET + 1
+	gui.set_text(slot.letter, ALPHABET:sub(slot.index, slot.index))
+	-- A little pop so the change reads.
+	gui.cancel_animations(slot.letter, "scale")
+	gui.set_scale(slot.letter, vmath.vector3(2.0, 2.0, 1))
+	gui.animate(slot.letter, "scale", vmath.vector3(1.7, 1.7, 1), gui.EASING_OUTBACK, 0.2)
+end
+
 function init(self)
 	local W, H = 720, 1280 -- reference size from game.project; anchors keep edges in place
 
@@ -104,7 +226,7 @@ function init(self)
 	gui.set_yanchor(self.combo_text, gui.ANCHOR_TOP)
 	gui.set_color(self.combo_text, vmath.vector4(1, 1, 1, 0))
 
-	-- Hamburger button (top-right) with a dropdown holding Restart and Hint.
+	-- Hamburger button (top-right): opens the pause menu.
 	self.menu_btn = gui.new_box_node(vmath.vector3(W - 50, H - 80, 0), vmath.vector3(76, 76, 0))
 	gui.set_color(self.menu_btn, vmath.vector4(0, 0, 0, 0)) -- invisible hit area
 	top_right(self.menu_btn)
@@ -118,14 +240,38 @@ function init(self)
 	-- Full-screen menu: dims everything and blocks the board while open.
 	self.menu = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
 	gui.set_color(self.menu, MENU_BG)
-	self.menu_title = text("Paused", vmath.vector3(0, 280, 0), 1.3, self.menu)
-	self.menu_sub = text("", vmath.vector3(0, 195, 0), 0.65, self.menu)
-	self.resume_btn = button("Resume", vmath.vector3(0, 60, 0), vmath.vector3(380, 110, 0), BTN_MAIN, nil, self.menu)
-	self.hint_btn = button("Hint", vmath.vector3(0, -80, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
-	self.restart_btn = button("Restart", vmath.vector3(0, -220, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
-	self.sound_btn, self.sound_label = button("Sound: On", vmath.vector3(0, -360, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
+	local MENU_BTN = vmath.vector3(460, 96, 0)
+	self.menu_title = text("Paused", vmath.vector3(0, 340, 0), 1.3, self.menu)
+	self.menu_sub = text("", vmath.vector3(0, 260, 0), 0.65, self.menu)
+	self.resume_btn = button("Resume", vmath.vector3(0, 140, 0), MENU_BTN, BTN_MAIN, nil, self.menu)
+	self.levels_btn = button("Levels", vmath.vector3(0, 18, 0), MENU_BTN, BTN, nil, self.menu)
+	self.restart_btn = button("Restart", vmath.vector3(0, -104, 0), MENU_BTN, BTN, nil, self.menu)
+	self.sound_btn, self.sound_label = button("Sound: On", vmath.vector3(0, -226, 0), MENU_BTN, BTN, nil, self.menu)
+	-- Shows the player's initials while online scores are on (see the "online" message).
+	self.online_btn, self.online_label = button("Online scores: Off", vmath.vector3(0, -348, 0), MENU_BTN, BTN, nil, self.menu)
+	-- What turning it on means, in one line (see main/online.lua and exit-line-svc's README).
+	self.online_note = text("Sends scores, initials and a random ID to exit-line.net", vmath.vector3(0, -423, 0), 0.4, self.menu)
+	gui.set_color(self.online_note, vmath.vector4(INK.x, INK.y, INK.z, 0.6))
+	-- Bottom row: version, then the itch.io page link (tapping it opens the browser).
+	local version_str, link_str, gap, row_scale = "v" .. VERSION, "gianmichaeld.itch.io/exit-line", 2, 0.45
+	local char_w = 29 * row_scale -- the UI font is monospaced (see layout_score)
+	local row_w = (#version_str + gap + #link_str) * char_w
+	local left = -row_w / 2
+	self.version_text = text(version_str, vmath.vector3(left, -490, 0), row_scale, self.menu)
+	gui.set_pivot(self.version_text, gui.PIVOT_W)
+	gui.set_color(self.version_text, vmath.vector4(INK.x, INK.y, INK.z, 0.6))
+	local link_x = left + (#version_str + gap) * char_w
+	-- An invisible box behind the link makes a comfortable tap target.
+	self.itch_link = gui.new_box_node(vmath.vector3(link_x + #link_str * char_w / 2, -490, 0),
+		vmath.vector3(#link_str * char_w + 30, 60, 0))
+	gui.set_color(self.itch_link, vmath.vector4(0, 0, 0, 0))
+	gui.set_parent(self.itch_link, self.menu)
+	local link = text(link_str, vmath.vector3(0, 0, 0), row_scale, self.itch_link)
+	gui.set_color(link, BTN_MAIN)
+	gui.set_inherit_alpha(link, false) -- the hit box is transparent; the text isn't
 	gui.set_enabled(self.menu, false)
 	self.level, self.score_target = 1, 0
+	build_levels(self, W, H) -- drawn over the menu
 
 	-- Overlay (hidden until a level ends)
 	self.overlay = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
@@ -133,9 +279,11 @@ function init(self)
 	self.overlay_title = text("", vmath.vector3(0, 120, 0), 1.2, self.overlay)
 	self.overlay_sub = text("", vmath.vector3(0, 35, 0), 0.65, self.overlay)
 	gui.set_line_break(self.overlay_sub, true)
-	gui.set_size(self.overlay_sub, vmath.vector3(1000, 120, 0))
-	self.overlay_btn, self.overlay_label = button("", vmath.vector3(0, -60, 0), vmath.vector3(340, 110, 0), BTN_MAIN, nil, self.overlay)
+	gui.set_size(self.overlay_sub, vmath.vector3(1000, 160, 0)) -- up to 3 lines: score, combo, online rank
+	self.overlay_btn, self.overlay_label = button("", vmath.vector3(0, -95, 0), vmath.vector3(340, 110, 0), BTN_MAIN, nil, self.overlay)
 	gui.set_enabled(self.overlay, false)
+
+	build_online_prompt(self, W, H)
 end
 
 -- Score flair -----------------------------------------------------------
@@ -326,6 +474,32 @@ local function set_menu(self, open)
 	msg.post(GAME, "menu", { open = open }) -- pauses the idle score drain
 end
 
+-- reason: "start", "menu" or "finish" (only changes what closing it does).
+local function open_prompt(self, reason)
+	if gui.is_enabled(self.prompt) then return end
+	self.prompt_reason = reason
+	local name = self.online_name or "AAA"
+	for k, slot in ipairs(self.prompt_slots) do
+		set_slot(slot, ALPHABET:find(name:sub(k, k), 1, true) or 1)
+	end
+	gui.set_enabled(self.prompt, true)
+	play_sfx("menu_open")
+	if reason == "start" then msg.post(GAME, "menu", { open = true }) end -- pause the idle drain
+end
+
+local function close_prompt(self, accepted)
+	gui.set_enabled(self.prompt, false)
+	play_sfx(accepted and "tap" or "menu_close")
+	if accepted then
+		msg.post(GAME, "online_enable", { name = prompt_initials(self) })
+	else
+		msg.post(GAME, "online_decline")
+	end
+	if self.prompt_reason == "start" and not gui.is_enabled(self.menu) then
+		msg.post(GAME, "menu", { open = false })
+	end
+end
+
 local function show_overlay(self, title, label, action, sub)
 	set_menu(self, false)
 	gui.set_text(self.overlay_sub, sub or "")
@@ -365,7 +539,34 @@ function on_message(self, message_id, message)
 			sub = sub .. "   Best " .. message.best
 		end
 		if best >= 2 then sub = sub .. "\nBest combo x" .. best end
+		self.won_level, self.won_sub = message.level, sub -- the online rank line is added when it arrives
 		show_overlay(self, "Level " .. message.level .. " clear!", "Next", "next", sub)
+		if not message.online then
+			-- Offer online scores over the clear screen, after a moment to take in the result.
+			local level = message.level
+			timer.delay(0.9, false, function()
+				if gui.is_enabled(self.overlay) and self.won_level == level then open_prompt(self, "finish") end
+			end)
+		end
+	elseif message_id == hash("online") then
+		self.online_on, self.online_name = message.on, message.name
+		gui.set_text(self.online_label, message.on and ("Online scores: " .. (message.name or "On")) or "Online scores: Off")
+	elseif message_id == hash("levels") then
+		if gui.is_enabled(self.levels) then render_levels(self, message) end
+	elseif message_id == hash("online_prompt") then
+		open_prompt(self, message.reason)
+	elseif message_id == hash("online_rank") then
+		-- Only for the level-clear screen that's showing; later updates for other levels are ignored.
+		if gui.is_enabled(self.overlay) and message.level == self.won_level then
+			local line = ({
+				sending = "Sending score...",
+				ranked = "Online rank #" .. tostring(message.rank),
+				unranked = "Online: not in the top 50",
+				queued = "Online: offline, will retry",
+				rejected = "Online: score not accepted",
+			})[message.status]
+			if line then gui.set_text(self.overlay_sub, self.won_sub .. "\n" .. line) end
+		end
 	elseif message_id == hash("combo") then
 		show_combo(self, message.count)
 	elseif message_id == hash("sound") then
@@ -418,6 +619,55 @@ end
 
 function on_input(self, action_id, action)
 	if action_id ~= TOUCH then return false end
+	if gui.is_enabled(self.prompt) then
+		if action.pressed then
+			local x, y = action.x, action.y
+			for _, slot in ipairs(self.prompt_slots) do
+				if gui.pick_node(slot.up, x, y) or gui.pick_node(slot.box, x, y) then
+					set_slot(slot, slot.index + 1)
+					play_sfx("tap")
+				elseif gui.pick_node(slot.down, x, y) then
+					set_slot(slot, slot.index - 1)
+					play_sfx("tap")
+				end
+			end
+			if gui.pick_node(self.prompt_on_btn, x, y) then
+				close_prompt(self, true)
+			elseif gui.pick_node(self.prompt_no_btn, x, y) then
+				close_prompt(self, false)
+			end
+		end
+		-- Keep the rest of this touch (and anything under the panel) away from the menu and board.
+		self.swallow = not action.released
+		return true
+	end
+	if gui.is_enabled(self.levels) then
+		if action.pressed then
+			local x, y = action.x, action.y
+			if gui.pick_node(self.levels_back, x, y) then
+				play_sfx("tap")
+				gui.set_enabled(self.levels, false) -- back to the pause menu
+			elseif gui.is_enabled(self.levels_prev) and gui.pick_node(self.levels_prev, x, y) then
+				play_sfx("tap")
+				request_levels_page(self, self.levels_page - 1)
+			elseif gui.is_enabled(self.levels_next) and gui.pick_node(self.levels_next, x, y) then
+				play_sfx("tap")
+				request_levels_page(self, self.levels_page + 1)
+			else
+				for _, t in ipairs(self.level_tiles) do
+					if t.level and gui.pick_node(t.box, x, y) then
+						play_sfx("tap")
+						gui.set_enabled(self.levels, false)
+						set_menu(self, false)
+						msg.post(GAME, "goto", { level = t.level })
+						break
+					end
+				end
+			end
+		end
+		self.swallow = not action.released
+		return true
+	end
 	if gui.is_enabled(self.overlay) then
 		if action.released and gui.pick_node(self.overlay_btn, action.x, action.y) then
 			play_sfx("tap")
@@ -440,11 +690,26 @@ function on_input(self, action_id, action)
 		if gui.pick_node(self.restart_btn, x, y) then
 			play_sfx("tap")
 			msg.post(GAME, "restart")
-		elseif gui.pick_node(self.hint_btn, x, y) then
-			msg.post(GAME, "hint") -- the game plays the hint sound
 		elseif gui.pick_node(self.sound_btn, x, y) then
 			msg.post(SFX, "toggle")
 			play_sfx("tap") -- audible only when turning sound on
+			close = false
+		elseif gui.pick_node(self.levels_btn, x, y) then
+			play_sfx("tap")
+			gui.set_enabled(self.levels, true)
+			request_levels_page(self, math.floor((self.level - 1) / LEVELS_PER_PAGE))
+			close = false
+		elseif gui.pick_node(self.itch_link, x, y) then
+			play_sfx("tap")
+			sys.open_url(ITCH_URL)
+			close = false
+		elseif gui.pick_node(self.online_btn, x, y) then
+			if self.online_on then
+				msg.post(GAME, "online_disable") -- the game replies "online" with the new setting
+				play_sfx("tap")
+			else
+				open_prompt(self, "menu") -- turning on needs initials
+			end
 			close = false
 		elseif not gui.pick_node(self.resume_btn, x, y) and not gui.pick_node(self.menu_btn, x, y) then
 			close = false

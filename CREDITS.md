@@ -12,7 +12,6 @@ Files in `main/sfx/` (renamed from the pack's OGG versions, otherwise unmodified
 | `exit.ogg` | `Abstract/abs-popup-1-fast.ogg` |
 | `bump.ogg` | `Abstract/abs-popdown-7.ogg` |
 | `win.ogg` | `Abstract/abs-confirm-combine.ogg` |
-| `hint.ogg` | `Abstract/abs-pointer-3-alt.ogg` |
 | `menu_open.ogg` | `Abstract/abs-popup-2-fast.ogg` |
 | `menu_close.ogg` | `Abstract/abs-popdown-2-fast.ogg` |
 | `tap.ogg` | `Abstract/abs-pointer-6.ogg` |

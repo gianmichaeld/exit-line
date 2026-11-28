@@ -16,6 +16,11 @@
 
 local M = {}
 
+-- Generator version. Raise it whenever a change makes any level number produce a different
+-- board: online leaderboards are kept per version (scores.exit-line.net/v{VERSION}/{level}.json),
+-- so old scores aren't compared with a different puzzle.
+M.VERSION = 1
+
 -- In-face directions: 1 = +u, 2 = -u, 3 = +v, 4 = -v
 M.DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 
