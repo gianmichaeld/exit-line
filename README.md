@@ -3,7 +3,7 @@
 A 3D puzzle game for Android. Arrows are drawn as lines on the faces of a cube.
 Tap an arrow and it slides head-first along its own path; if nothing is in its
 way to the edge of the face, it flies off the cube. If another arrow is
-in the way, it bumps into it and you lose a life. Clear every arrow to win.
+in the way, it bumps into it and costs you points. Clear every arrow to win.
 
 Every level is generated procedurally and is guaranteed to be solvable.
 
@@ -16,9 +16,15 @@ Every level is generated procedurally and is guaranteed to be solvable.
 
 ## Scoring
 
+Scores are per level, and the best score for each level is saved.
+
 Each arrow is worth 10 points times its place in a combo. Tap the next arrow
 while the previous one is still flying off to keep the combo going:
 a 4-arrow combo scores 10 + 20 + 30 + 40 = 100 points instead of 40.
+
+A blocked tap costs 100 points times the number of misses on that level
+(-100, then -200, then -300, ...), and the score can go negative. While you
+wait between moves, a positive score drains by 1 point per second.
 
 ## Building
 
@@ -65,7 +71,7 @@ Override them for a single build: `COMPLEXITY=1.5 DENSITY=0.9 ./build-android.sh
 |---|---|
 | `main/levelgen.lua` | Level generation, solvability and shape-rule checks (pure Lua) |
 | `main/game.script` | Board meshes, input (rotate, tap, pinch), animation, scoring |
-| `main/hud/hud.gui_script` | Lives, score, combo, menu, win/lose screens |
+| `main/hud/hud.gui_script` | Score and its effects, combo, menu, level-clear screen |
 | `main/render/game.render_script` | Render pipeline |
 | `main/mesh/` | Flat-shaded material and the runtime mesh template |
 | `main/sfx/` | Sound effects and the `sfx.script` player (sound on/off is saved) |
