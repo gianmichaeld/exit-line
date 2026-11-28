@@ -33,9 +33,9 @@ local DEBUG_CLEAR_SCORE = 3000
 local MAX_REPLAY_TAPS = 500 -- longer replays aren't sent (keeps posts and the save file small)
 
 -- Arrow shape, in cell units
-local LINE_W = 0.22
-local HEAD_W = 0.32 -- half width of the arrowhead base
-local HEAD_LEN = 0.42
+local LINE_W = 0.25 -- line width, in cells
+local HEAD_W = 0.36 -- half width of the arrowhead base
+local HEAD_LEN = 0.46 -- from the head cell's centre; under 0.5 keeps the tip inside its cell
 local LIFT = 0.02 -- height of arrows above the cube surface
 
 local ARROW_COLOR = vmath.vector4(0.20, 0.45, 0.90, 1)
