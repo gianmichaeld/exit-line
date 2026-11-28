@@ -1,0 +1,46 @@
+local cfg = require "main.camera_cfg"
+
+function init(self)
+	self.block_pred = render.predicate({ "block" })
+	self.gui_pred = render.predicate({ "gui" })
+	self.clear = {
+		[graphics.BUFFER_TYPE_COLOR0_BIT] = cfg.CLEAR,
+		[graphics.BUFFER_TYPE_DEPTH_BIT] = 1,
+		[graphics.BUFFER_TYPE_STENCIL_BIT] = 0,
+	}
+	self.view = vmath.matrix4_look_at(vmath.vector3(0, 0, cfg.DIST), vmath.vector3(0, 0, 0), vmath.vector3(0, 1, 0))
+end
+
+function update(self)
+	local w = render.get_window_width()
+	local h = render.get_window_height()
+	if w == 0 or h == 0 then return end
+
+	render.set_depth_mask(true)
+	render.set_stencil_mask(0xff)
+	render.set_viewport(0, 0, w, h)
+	render.clear(self.clear)
+
+	-- 3D blocks
+	local proj = vmath.matrix4_perspective(cfg.FOV, w / h, cfg.NEAR, cfg.FAR)
+	render.set_view(self.view)
+	render.set_projection(proj)
+	render.disable_state(graphics.STATE_BLEND)
+	render.enable_state(graphics.STATE_DEPTH_TEST)
+	render.enable_state(graphics.STATE_CULL_FACE)
+	render.set_cull_face(graphics.FACE_TYPE_BACK)
+	render.draw(self.block_pred)
+	render.disable_state(graphics.STATE_CULL_FACE)
+	render.disable_state(graphics.STATE_DEPTH_TEST)
+	render.set_depth_mask(false)
+
+	-- GUI on top
+	render.set_view(vmath.matrix4())
+	render.set_projection(vmath.matrix4_orthographic(0, w, 0, h, -1, 1))
+	render.enable_state(graphics.STATE_BLEND)
+	render.set_blend_func(graphics.BLEND_FACTOR_ONE, graphics.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+	render.enable_state(graphics.STATE_STENCIL_TEST)
+	render.draw(self.gui_pred)
+	render.disable_state(graphics.STATE_STENCIL_TEST)
+	render.disable_state(graphics.STATE_BLEND)
+end

@@ -1,0 +1,7 @@
+script: "/main/hud/hud.gui_script"
+fonts {
+  name: "ui"
+  font: "/main/fonts/ui.font"
+}
+material: "/builtins/materials/gui.material"
+adjust_reference: ADJUST_REFERENCE_PARENT
