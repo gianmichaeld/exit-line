@@ -1,4 +1,4 @@
--- HUD: level number, lives, score, combo, the menu (Restart/Hint) and the win/lose overlay.
+-- HUD: level number, lives, score, combo, the full-screen menu (Resume/Hint/Restart) and the win/lose overlay.
 -- Nodes are created in code so the layout lives in one readable place.
 
 local TOUCH = hash("touch")
@@ -10,7 +10,7 @@ local BTN = vmath.vector4(0.24, 0.28, 0.38, 1)
 local BTN_MAIN = vmath.vector4(0.98, 0.62, 0.36, 1)
 local HEART_ON = vmath.vector4(1.0, 0.38, 0.42, 1)
 local HEART_OFF = vmath.vector4(0.3, 0.32, 0.4, 1)
-local MENU_BG = vmath.vector4(0.15, 0.17, 0.24, 0.97)
+local MENU_BG = vmath.vector4(0.05, 0.06, 0.1, 0.88)
 
 -- Combo colours by size: x2, x3-4, x5-7, x8+
 local COMBO_COLORS = {
@@ -81,12 +81,16 @@ function init(self)
 		gui.set_inherit_alpha(bar, false) -- the hit area is transparent; the bars aren't
 	end
 
-	self.menu = gui.new_box_node(vmath.vector3(W - 155, H - 300, 0), vmath.vector3(250, 210, 0))
+	-- Full-screen menu: dims everything and blocks the board while open.
+	self.menu = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
 	gui.set_color(self.menu, MENU_BG)
-	top_right(self.menu)
-	self.restart_btn = button("Restart", vmath.vector3(0, 45, 0), vmath.vector3(220, 80, 0), BTN, nil, self.menu)
-	self.hint_btn = button("Hint", vmath.vector3(0, -50, 0), vmath.vector3(220, 80, 0), BTN, nil, self.menu)
+	self.menu_title = text("Paused", vmath.vector3(0, 280, 0), 1.3, self.menu)
+	self.menu_sub = text("", vmath.vector3(0, 195, 0), 0.65, self.menu)
+	self.resume_btn = button("Resume", vmath.vector3(0, 60, 0), vmath.vector3(380, 110, 0), BTN_MAIN, nil, self.menu)
+	self.hint_btn = button("Hint", vmath.vector3(0, -80, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
+	self.restart_btn = button("Restart", vmath.vector3(0, -220, 0), vmath.vector3(380, 110, 0), BTN, nil, self.menu)
 	gui.set_enabled(self.menu, false)
+	self.level, self.score_target = 1, 0
 
 	-- Overlay (hidden until a level ends)
 	self.overlay = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
@@ -121,6 +125,9 @@ local function hide_combo(self, fast)
 end
 
 local function set_menu(self, open)
+	if open then
+		gui.set_text(self.menu_sub, "Level " .. self.level .. "   Score " .. self.score_target)
+	end
 	gui.set_enabled(self.menu, open)
 end
 
@@ -139,6 +146,7 @@ function on_message(self, message_id, message)
 	elseif message_id == hash("state") then
 		gui.set_enabled(self.overlay, false)
 		gui.set_text(self.level_text, "Level " .. message.level)
+		self.level = message.level
 		if message.score < self.score_shown then
 			self.score_shown = message.score -- level restarted: snap down
 			gui.set_text(self.score_text, tostring(message.score))
@@ -190,12 +198,16 @@ function on_input(self, action_id, action)
 
 	local x, y = action.x, action.y
 	if gui.is_enabled(self.menu) then
+		-- Only the buttons (and the menu button) close it; the backdrop ignores taps.
+		local close = true
 		if gui.pick_node(self.restart_btn, x, y) then
 			msg.post(GAME, "restart")
 		elseif gui.pick_node(self.hint_btn, x, y) then
 			msg.post(GAME, "hint")
+		elseif not gui.pick_node(self.resume_btn, x, y) and not gui.pick_node(self.menu_btn, x, y) then
+			close = false
 		end
-		set_menu(self, false) -- any tap closes it: an item, the button, or outside
+		if close then set_menu(self, false) end
 		self.swallow = not action.released
 		return true
 	elseif gui.pick_node(self.menu_btn, x, y) then
