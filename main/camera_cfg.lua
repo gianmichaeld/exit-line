@@ -6,7 +6,7 @@ local M = {
 	FAR = 100.0,
 	CLEAR = vmath.vector4(0.11, 0.13, 0.18, 1.0),
 	-- The HUD's score and bulb ring fill the top of the screen (hud.gui_script: score 210 units
-	-- down + a 78-unit ring = 288). The cube is centred in the space below that.
+	-- down + the bulb diamond's 90-unit half height = 300). The cube is centred in the space below that.
 	GUI_W = 720, GUI_H = 1280, -- game.project display size, the GUI reference
 	HUD_TOP = 300,
 }

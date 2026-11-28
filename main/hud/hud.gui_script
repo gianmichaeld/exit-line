@@ -18,10 +18,11 @@ local SCORE_SCALE = 1.8
 local SCORE_Y_FROM_TOP = 210 -- score sits centred above the cube
 local COMBO_SCALE = 0.75 -- the "x3" badge at the score's upper right
 local GAIN_SIDE = 215 -- +X / -N float outside the marquee ring
--- Pinball marquee: a ring of chasing bulbs around the score.
-local BULBS = 28
+-- Pinball marquee: a wide, flat diamond of chasing bulbs around the score (the cube motif).
+local BULBS = 40 -- a multiple of 4, so a bulb sits on each point of the diamond
 local BULB_SIZE = 13
-local RING_RY = 78
+local RING_RY = 90 -- half height of the diamond; its half width grows with the score
+local RING_RX_MIN, RING_RX_MAX = 320, 350
 local BULB_OFF = vmath.vector4(0.42, 0.34, 0.16, 0.55)
 local BULB_ON = vmath.vector4(1.0, 0.85, 0.35, 1)
 local ARCADE = {
@@ -139,18 +140,26 @@ end
 
 -- Score flair -----------------------------------------------------------
 
--- Keep the combo badge hugging the score's upper-right corner, and the bulb ring around the
+-- Keep the combo badge hugging the score's upper-right corner, and the bulb diamond around the
 -- score, as the number grows.
 local function layout_score(self)
 	-- The UI font (Vera Mono, size 48) is monospaced: each character advances ~29 px at scale 1.
 	local half = #gui.get_text(self.score_text) * 29 * SCORE_SCALE / 2
-	gui.set_position(self.combo_text, vmath.vector3(self.W / 2 + half + 6, self.score_y + 22, 0))
-	local rx = math.max(190, half + 75)
+	gui.set_position(self.combo_text, vmath.vector3(self.W / 2 + half + 6, self.score_y + 14, 0))
+	-- Wide enough that the diamond's sloping edges clear the digits' corners.
+	local rx = math.max(RING_RX_MIN, math.min(RING_RX_MAX, math.floor(2.25 * half)))
 	if rx ~= self.ring_rx then
 		self.ring_rx = rx
+		-- Walk the diamond's four equal edges: right point -> top -> left -> bottom -> right.
+		local corners = { { rx, 0 }, { 0, RING_RY }, { -rx, 0 }, { 0, -RING_RY } }
+		local per_side = BULBS / 4
 		for i, b in ipairs(self.bulbs) do
-			local a = (i - 1) / BULBS * 2 * math.pi
-			gui.set_position(b, vmath.vector3(self.W / 2 + math.cos(a) * rx, self.score_y + math.sin(a) * RING_RY, 0))
+			local k = math.floor((i - 1) / per_side)
+			local t = ((i - 1) % per_side) / per_side
+			local a, c = corners[k + 1], corners[(k + 1) % 4 + 1]
+			local x = a[1] + (c[1] - a[1]) * t
+			local y = a[2] + (c[2] - a[2]) * t
+			gui.set_position(b, vmath.vector3(self.W / 2 + x, self.score_y + y, 0))
 		end
 	end
 end
@@ -204,7 +213,7 @@ local function show_gain(self, points)
 	self.gains_active = (self.gains_active or 0) + 1
 	self.gain_slot = self.gains_active == 1 and 0 or ((self.gain_slot or 0) + 1) % MAX_GAIN_STACK
 	local slot = self.gain_slot
-	local y = self.score_y - 15 - 42 * slot
+	local y = self.score_y - 80 - 42 * slot -- below the diamond's right wing, even after rising
 	float_text(self, "+" .. points, GAIN_COLOR, self.W / 2 + GAIN_SIDE, gui.PIVOT_W, y, y + 30, 0.75, 0.9)
 	timer.delay(0.9, false, function() self.gains_active = self.gains_active - 1 end)
 	sparkle(self, 6 + 2 * math.min(5, math.floor(points / 10)))
