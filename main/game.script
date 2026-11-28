@@ -18,6 +18,7 @@ local NORMAL = hash("normal")
 
 local LIVES = 3
 local POINTS_PER_ARROW = 10 -- times the arrow's place in a combo (x1, x2, x3, ...)
+local IDLE_DECAY_PER_SEC = 1 -- score lost per second while waiting for the next tap
 -- Build setting from game.project [exitline] complexity: higher = more, longer lines.
 local COMPLEXITY = sys.get_config_number("exitline.complexity", 1.0)
 -- Build setting [exitline] density: share of cells covered by lines (1.0 = every cell).
@@ -256,6 +257,7 @@ local function start_level(self, level)
 	-- Restarting a level gives back the score it started with.
 	self.score = self.level_start_score
 	self.combo, self.best_combo = 0, 0
+	self.idle_time = 0
 	self.locked = false
 	save_progress(level, self.level_start_score)
 
@@ -352,6 +354,7 @@ local function finish(self, won)
 end
 
 local function try_move(self, a)
+	self.idle_time = 0 -- a tap restarts the idle countdown
 	if a.anim and a.anim.kind == "exit" then return end
 	local head = a.cells[#a.cells]
 	local k = levelgen.blocker_distance(self.occ[a.face], self.n, head[1], head[2], a.dir)
@@ -431,7 +434,25 @@ local function exit_offset(t, distance)
 	return -EXIT_WINDUP_DIST + (distance + EXIT_WINDUP_DIST) * u ^ EXIT_LAUNCH_POWER, false
 end
 
+-- While nothing is moving (and the menu is closed and the level still on),
+-- the score drains by IDLE_DECAY_PER_SEC, never below zero. Uses the real
+-- clock, not frame dt, so it is exactly per second on any device.
+local function idle_decay(self)
+	local now = socket.gettime()
+	local elapsed = now - (self.last_clock or now)
+	self.last_clock = now
+	if self.locked or self.paused or next(self.moving) or self.score <= 0 then return end
+	self.idle_time = self.idle_time + math.min(elapsed, 0.5) -- ignore long stalls (app in background)
+	local lost = math.floor(self.idle_time * IDLE_DECAY_PER_SEC)
+	if lost >= 1 then
+		self.idle_time = self.idle_time - lost / IDLE_DECAY_PER_SEC
+		self.score = math.max(0, self.score - lost)
+		send_state(self)
+	end
+end
+
 function update(self, dt)
+	idle_decay(self)
 	for a in pairs(self.moving) do
 		local anim = a.anim
 		anim.t = anim.t + dt
@@ -455,7 +476,9 @@ function update(self, dt)
 end
 
 function on_message(self, message_id, message)
-	if message_id == hash("restart") then
+	if message_id == hash("menu") then
+		self.paused = message.open
+	elseif message_id == hash("restart") then
 		start_level(self, self.level)
 	elseif message_id == hash("next") then
 		start_level(self, self.level + 1)

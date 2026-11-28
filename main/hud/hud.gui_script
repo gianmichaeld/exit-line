@@ -129,6 +129,7 @@ local function set_menu(self, open)
 		gui.set_text(self.menu_sub, "Level " .. self.level .. "   Score " .. self.score_target)
 	end
 	gui.set_enabled(self.menu, open)
+	msg.post(GAME, "menu", { open = open }) -- pauses the idle score drain
 end
 
 local function show_overlay(self, title, label, action, sub)
