@@ -12,3 +12,5 @@ builtins
 /.editor_settings
 *.keystore
 *.keystore.pass.txt
+/dist
+/bundle-release

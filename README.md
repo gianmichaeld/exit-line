@@ -35,6 +35,19 @@ Built with [Defold](https://defold.com) 1.14.1.
 
 The debug APK contains `armv7`, `arm64` and `x86_64` (for the emulator).
 
+### Release builds
+
+```sh
+./build-release.sh            # signed, ARM-only release APK -> dist/LineOfSight-<version>.apk
+```
+
+Set the version in `game.project` (`[project] version`, and bump `[android] version_code`
+for every release). Signing uses a keystore kept outside the repo
+(`~/.config/lineofsight/release.keystore` by default; see the script for overrides).
+
+Release certificate SHA-256 (to verify downloads):
+`97:FF:FD:9A:18:15:45:D1:D8:60:B5:B2:06:55:3F:B3:C0:54:27:4E:24:4F:06:52:19:06:92:EC:7D:DB:25:DE`
+
 ### Level generator settings
 
 In `game.project`, section `[lineofsight]`:
