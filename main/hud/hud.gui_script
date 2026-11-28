@@ -5,6 +5,13 @@ local TOUCH = hash("touch")
 local GAME = "/game#game"
 local SFX = "/sfx#sfx"
 local FONT = "ui"
+local levelgen = require "main.levelgen"
+local SCORES_URL = sys.get_config_string("exitline.scores", "https://scores.exit-line.net")
+local CLEAR_LOCK_SECS = 1.2 -- the clear screen ignores taps this long (players are still tapping the cube)
+local PROMPT_LOCK_SECS = 0.8 -- likewise for the online-scores panel
+local GOLD = vmath.vector4(1.0, 0.84, 0.25, 1)
+local SILVER = vmath.vector4(0.84, 0.88, 0.96, 1)
+local BRONZE = vmath.vector4(0.88, 0.56, 0.30, 1)
 local ITCH_URL = "https://gianmichaeld.itch.io/exit-line"
 local VERSION = sys.get_config_string("project.version", "")
 
@@ -45,8 +52,8 @@ local COMBO_COLORS = {
 	{ 8, vmath.vector4(0.85, 0.55, 1.0, 1) },
 }
 
-local function play_sfx(name)
-	msg.post(SFX, "play", { name = name })
+local function play_sfx(name, speed)
+	msg.post(SFX, "play", { name = name, speed = speed })
 end
 
 local function text(str, pos, scale, parent)
@@ -72,6 +79,130 @@ local function top_right(n)
 	gui.set_xanchor(n, gui.ANCHOR_RIGHT)
 end
 
+-- Bursts on the clear screen -----------------------------------------------
+-- A shockwave ring and rays around (x, y), as children of the clear screen (so they vanish with it).
+
+local function overlay_burst(self, x, y, color, power)
+	for k = 0, 1 do
+		local ring = gui.new_pie_node(vmath.vector3(x, y, 0), vmath.vector3(40, 40, 0))
+		gui.set_perimeter_vertices(ring, 40)
+		gui.set_inner_radius(ring, 16)
+		gui.set_parent(ring, self.overlay)
+		gui.set_color(ring, k == 0 and color or vmath.vector4(1, 1, 1, 1))
+		local size = 260 + 60 * power - 70 * k
+		local d = 0.55 + 0.12 * k
+		gui.animate(ring, "size", vmath.vector3(size, size, 0), gui.EASING_OUTCUBIC, d, 0.06 * k)
+		gui.animate(ring, "inner_radius", size / 2 - 4, gui.EASING_OUTCUBIC, d, 0.06 * k)
+		gui.animate(ring, "color.w", 0, gui.EASING_INQUAD, d, 0.06 * k, function() gui.delete_node(ring) end)
+	end
+	local rays = 16 + 4 * power
+	local spin = math.random() * 2 * math.pi
+	for k = 1, rays do
+		local a = spin + (k / rays) * 2 * math.pi
+		local r = gui.new_box_node(vmath.vector3(x + math.cos(a) * 30, y + math.sin(a) * 30, 0),
+			vmath.vector3(6, 34 + 6 * power, 0))
+		gui.set_parent(r, self.overlay)
+		gui.set_euler(r, vmath.vector3(0, 0, math.deg(a) - 90))
+		gui.set_color(r, k % 2 == 0 and vmath.vector4(1, 1, 1, 1) or color)
+		local dist = 130 + 30 * power + math.random() * 50
+		local d = 0.5 + math.random() * 0.25
+		gui.animate(r, "position", vmath.vector3(x + math.cos(a) * dist, y + math.sin(a) * dist, 0), gui.EASING_OUTQUAD, d)
+		gui.animate(r, "scale", vmath.vector3(0.3, 0.3, 1), gui.EASING_INQUAD, d)
+		gui.animate(r, "color.w", 0, gui.EASING_INQUAD, d, 0, function() gui.delete_node(r) end)
+	end
+end
+
+-- Pop a node in from big and tilted, like a rubber stamp. (Tilt animates "euler.z": in Defold's
+-- GUI, "rotation" is a quaternion, and animating its z to an angle scales the node enormously.)
+local function stamp(node, scale, tilt, from)
+	from = from or 2.2
+	gui.cancel_animations(node, "scale")
+	gui.cancel_animations(node, "euler.z")
+	gui.set_scale(node, vmath.vector3(scale * from, scale * from, 1))
+	gui.set_euler(node, vmath.vector3(0, 0, tilt * 3))
+	gui.animate(node, "scale", vmath.vector3(scale, scale, 1), gui.EASING_OUTBACK, 0.45)
+	gui.animate(node, "euler.z", tilt, gui.EASING_OUTELASTIC, 0.8)
+end
+
+-- Leaderboard ----------------------------------------------------------------
+-- From the pause menu: the current level's top 50, fetched from the public score file. Your own
+-- row is highlighted (matched by player ID).
+
+local BOARD_ROWS = 10
+
+local function build_leaderboard(self, W, H)
+	local p = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
+	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 1)) -- opaque: the pause menu is underneath
+	self.board = p
+	text("Leaderboard", vmath.vector3(0, 400, 0), 1.0, p)
+	self.board_title = text("", vmath.vector3(0, 330, 0), 0.6, p)
+	gui.set_color(self.board_title, vmath.vector4(INK.x, INK.y, INK.z, 0.75))
+	self.board_rows = {}
+	for k = 1, BOARD_ROWS do
+		local y = 250 - (k - 1) * 62
+		local bg = gui.new_box_node(vmath.vector3(0, y, 0), vmath.vector3(560, 54, 0))
+		gui.set_parent(bg, p)
+		local t = text("", vmath.vector3(0, 0, 0), 0.62, bg)
+		gui.set_inherit_alpha(t, false)
+		self.board_rows[k] = { bg = bg, text = t }
+	end
+	self.board_status = text("", vmath.vector3(0, 100, 0), 0.6, p)
+	self.board_prev = button("<", vmath.vector3(-200, -400, 0), vmath.vector3(100, 90, 0), BTN, nil, p)
+	self.board_next = button(">", vmath.vector3(200, -400, 0), vmath.vector3(100, 90, 0), BTN, nil, p)
+	self.board_page_text = text("", vmath.vector3(0, -400, 0), 0.6, p)
+	self.board_back = button("Back", vmath.vector3(0, -520, 0), vmath.vector3(460, 96, 0), BTN_MAIN, nil, p)
+	gui.set_enabled(p, false)
+end
+
+local function render_board(self)
+	local entries = self.board_entries or {}
+	local pages = math.max(1, math.ceil(#entries / BOARD_ROWS))
+	self.board_page = math.max(0, math.min(self.board_page, pages - 1))
+	gui.set_text(self.board_page_text, #entries > 0 and ((self.board_page + 1) .. " / " .. pages) or "")
+	gui.set_enabled(self.board_prev, self.board_page > 0)
+	gui.set_enabled(self.board_next, self.board_page + 1 < pages)
+	for k, row in ipairs(self.board_rows) do
+		local i = self.board_page * BOARD_ROWS + k
+		local e = entries[i]
+		gui.set_enabled(row.bg, e ~= nil)
+		if e then
+			local mine = self.online_id ~= nil and e.id == self.online_id
+			local name = tostring(e.name or "???"):sub(1, 9)
+			gui.set_text(row.text, string.format("%2d   %-9s %7d", i, name, tonumber(e.score) or 0))
+			local color = (i == 1 and GOLD) or (i == 2 and SILVER) or (i == 3 and BRONZE) or INK
+			gui.set_color(row.text, mine and vmath.vector4(0.05, 0.06, 0.1, 1) or color)
+			gui.set_color(row.bg, mine and BTN_MAIN or vmath.vector4(BTN.x, BTN.y, BTN.z, k % 2 == 1 and 0.55 or 0.3))
+		end
+	end
+end
+
+local function open_leaderboard(self)
+	local level = self.level
+	self.board_entries, self.board_page, self.board_level = {}, 0, level
+	gui.set_text(self.board_title, "Level " .. level)
+	gui.set_text(self.board_status, "Loading...")
+	render_board(self)
+	gui.set_enabled(self.board, true)
+	local url = string.format("%s/v%d/%d.json?t=%d", SCORES_URL, levelgen.VERSION, level, os.time())
+	http.request(url, "GET", function(_, _, res)
+		if not gui.is_enabled(self.board) or self.board_level ~= level then return end
+		local ok, data = pcall(json.decode, res.response or "")
+		if res.status == 200 and ok and type(data) == "table" and type(data.top) == "table" then
+			self.board_entries = data.top
+			gui.set_text(self.board_status, #data.top == 0 and "No scores yet. Be the first!" or "")
+			-- Start on the page with your row, if you're on the board.
+			for i, e in ipairs(data.top) do
+				if self.online_id and e.id == self.online_id then self.board_page = math.floor((i - 1) / BOARD_ROWS) end
+			end
+		elseif res.status == 404 then
+			gui.set_text(self.board_status, "No scores yet. Be the first!")
+		else
+			gui.set_text(self.board_status, "Couldn't load the leaderboard.\nCheck your connection.")
+		end
+		render_board(self)
+	end, nil, nil, { timeout = 15 })
+end
+
 -- Level select -------------------------------------------------------------
 -- From the pause menu: every beaten level, plus the furthest one unlocked (highlighted). Levels
 -- not yet reached aren't shown. The game sends one page at a time, with each level's best score.
@@ -81,7 +212,7 @@ local BTN_CURRENT = vmath.vector4(0.36, 0.42, 0.56, 1)
 
 local function build_levels(self, W, H)
 	local p = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
-	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 0.96))
+	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 1)) -- opaque: the pause menu is underneath
 	self.levels = p
 	text("Levels", vmath.vector3(0, 380, 0), 1.1, p)
 	self.level_tiles = {}
@@ -131,6 +262,8 @@ end
 -- pause menu, and on the level-clear screen. Built last, so it draws over the menu and clear screen.
 
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+-- Initials are 2 or 3 letters: the third slot also has a blank (" "), just before A.
+local SLOT_ALPHABETS = { ALPHABET, ALPHABET, " " .. ALPHABET }
 local SLOT_X = { -120, 0, 120 }
 
 -- A "^" (or "v") drawn from two bars, with an invisible box around it as the tap target.
@@ -140,7 +273,7 @@ local function chevron(pos, up, parent)
 	gui.set_parent(hit, parent)
 	for side = -1, 1, 2 do
 		local bar = gui.new_box_node(vmath.vector3(side * 13, 0, 0), vmath.vector3(36, 9, 0))
-		gui.set_rotation(bar, vmath.vector3(0, 0, (up and -1 or 1) * side * 40))
+		gui.set_euler(bar, vmath.vector3(0, 0, (up and -1 or 1) * side * 40))
 		gui.set_color(bar, BTN_MAIN)
 		gui.set_inherit_alpha(bar, false)
 		gui.set_parent(bar, hit)
@@ -150,7 +283,7 @@ end
 
 local function build_online_prompt(self, W, H)
 	local p = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
-	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 0.94))
+	gui.set_color(p, vmath.vector4(0.05, 0.06, 0.1, 0.97))
 	self.prompt = p
 	text("Online scores", vmath.vector3(0, 380, 0), 1.0, p)
 	local body = text("Put your best scores on the\nworld leaderboard for each level?", vmath.vector3(0, 290, 0), 0.55, p)
@@ -165,7 +298,7 @@ local function build_online_prompt(self, W, H)
 		gui.set_parent(box, p)
 		local letter = text("A", vmath.vector3(0, 0, 0), 1.7, box)
 		self.prompt_slots[k] = {
-			box = box, letter = letter, index = 1,
+			box = box, letter = letter, index = 1, alphabet = SLOT_ALPHABETS[k],
 			up = chevron(vmath.vector3(x, 150, 0), true, p),
 			down = chevron(vmath.vector3(x, -70, 0), false, p),
 		}
@@ -179,13 +312,16 @@ end
 
 local function prompt_initials(self)
 	local s = ""
-	for _, slot in ipairs(self.prompt_slots) do s = s .. ALPHABET:sub(slot.index, slot.index) end
-	return s
+	for _, slot in ipairs(self.prompt_slots) do s = s .. slot.alphabet:sub(slot.index, slot.index) end
+	return (s:gsub(" +$", "")) -- a blank third slot means 2-letter initials
 end
 
 local function set_slot(slot, index)
-	slot.index = (index - 1) % #ALPHABET + 1
-	gui.set_text(slot.letter, ALPHABET:sub(slot.index, slot.index))
+	slot.index = (index - 1) % #slot.alphabet + 1
+	local ch = slot.alphabet:sub(slot.index, slot.index)
+	-- A blank shows as a dim underscore, so the slot still reads as "optional, empty".
+	gui.set_text(slot.letter, ch == " " and "_" or ch)
+	gui.set_color(slot.letter, ch == " " and vmath.vector4(INK.x, INK.y, INK.z, 0.35) or INK)
 	-- A little pop so the change reads.
 	gui.cancel_animations(slot.letter, "scale")
 	gui.set_scale(slot.letter, vmath.vector3(2.0, 2.0, 1))
@@ -241,28 +377,29 @@ function init(self)
 	self.menu = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
 	gui.set_color(self.menu, MENU_BG)
 	local MENU_BTN = vmath.vector3(460, 96, 0)
-	self.menu_title = text("Paused", vmath.vector3(0, 340, 0), 1.3, self.menu)
-	self.menu_sub = text("", vmath.vector3(0, 260, 0), 0.65, self.menu)
-	self.resume_btn = button("Resume", vmath.vector3(0, 140, 0), MENU_BTN, BTN_MAIN, nil, self.menu)
-	self.levels_btn = button("Levels", vmath.vector3(0, 18, 0), MENU_BTN, BTN, nil, self.menu)
-	self.restart_btn = button("Restart", vmath.vector3(0, -104, 0), MENU_BTN, BTN, nil, self.menu)
-	self.sound_btn, self.sound_label = button("Sound: On", vmath.vector3(0, -226, 0), MENU_BTN, BTN, nil, self.menu)
+	self.menu_title = text("Paused", vmath.vector3(0, 380, 0), 1.3, self.menu)
+	self.menu_sub = text("", vmath.vector3(0, 300, 0), 0.65, self.menu)
+	self.resume_btn = button("Resume", vmath.vector3(0, 180, 0), MENU_BTN, BTN_MAIN, nil, self.menu)
+	self.levels_btn = button("Levels", vmath.vector3(0, 58, 0), MENU_BTN, BTN, nil, self.menu)
+	self.board_btn = button("Leaderboard", vmath.vector3(0, -64, 0), MENU_BTN, BTN, nil, self.menu)
+	self.restart_btn = button("Restart", vmath.vector3(0, -186, 0), MENU_BTN, BTN, nil, self.menu)
+	self.sound_btn, self.sound_label = button("Sound: On", vmath.vector3(0, -308, 0), MENU_BTN, BTN, nil, self.menu)
 	-- Shows the player's initials while online scores are on (see the "online" message).
-	self.online_btn, self.online_label = button("Online scores: Off", vmath.vector3(0, -348, 0), MENU_BTN, BTN, nil, self.menu)
+	self.online_btn, self.online_label = button("Online scores: Off", vmath.vector3(0, -430, 0), MENU_BTN, BTN, nil, self.menu)
 	-- What turning it on means, in one line (see main/online.lua and exit-line-svc's README).
-	self.online_note = text("Sends scores, initials and a random ID to exit-line.net", vmath.vector3(0, -423, 0), 0.4, self.menu)
+	self.online_note = text("Sends scores, initials and a random ID to exit-line.net", vmath.vector3(0, -505, 0), 0.4, self.menu)
 	gui.set_color(self.online_note, vmath.vector4(INK.x, INK.y, INK.z, 0.6))
 	-- Bottom row: version, then the itch.io page link (tapping it opens the browser).
 	local version_str, link_str, gap, row_scale = "v" .. VERSION, "gianmichaeld.itch.io/exit-line", 2, 0.45
 	local char_w = 29 * row_scale -- the UI font is monospaced (see layout_score)
 	local row_w = (#version_str + gap + #link_str) * char_w
 	local left = -row_w / 2
-	self.version_text = text(version_str, vmath.vector3(left, -490, 0), row_scale, self.menu)
+	self.version_text = text(version_str, vmath.vector3(left, -570, 0), row_scale, self.menu)
 	gui.set_pivot(self.version_text, gui.PIVOT_W)
 	gui.set_color(self.version_text, vmath.vector4(INK.x, INK.y, INK.z, 0.6))
 	local link_x = left + (#version_str + gap) * char_w
 	-- An invisible box behind the link makes a comfortable tap target.
-	self.itch_link = gui.new_box_node(vmath.vector3(link_x + #link_str * char_w / 2, -490, 0),
+	self.itch_link = gui.new_box_node(vmath.vector3(link_x + #link_str * char_w / 2, -570, 0),
 		vmath.vector3(#link_str * char_w + 30, 60, 0))
 	gui.set_color(self.itch_link, vmath.vector4(0, 0, 0, 0))
 	gui.set_parent(self.itch_link, self.menu)
@@ -272,15 +409,26 @@ function init(self)
 	gui.set_enabled(self.menu, false)
 	self.level, self.score_target = 1, 0
 	build_levels(self, W, H) -- drawn over the menu
+	build_leaderboard(self, W, H)
 
 	-- Overlay (hidden until a level ends)
 	self.overlay = gui.new_box_node(vmath.vector3(W / 2, H / 2, 0), vmath.vector3(4000, 6000, 0))
-	gui.set_color(self.overlay, vmath.vector4(0.05, 0.06, 0.1, 0.8))
-	self.overlay_title = text("", vmath.vector3(0, 120, 0), 1.2, self.overlay)
-	self.overlay_sub = text("", vmath.vector3(0, 35, 0), 0.65, self.overlay)
-	gui.set_line_break(self.overlay_sub, true)
-	gui.set_size(self.overlay_sub, vmath.vector3(1000, 160, 0)) -- up to 3 lines: score, combo, online rank
-	self.overlay_btn, self.overlay_label = button("", vmath.vector3(0, -95, 0), vmath.vector3(340, 110, 0), BTN_MAIN, nil, self.overlay)
+	gui.set_color(self.overlay, vmath.vector4(0.05, 0.06, 0.1, 0.9))
+	-- Level-clear screen: the score counts up, then NEW BEST! and the world rank stamp in (see
+	-- start_clear / update_clear / reveal_rank).
+	local o = self.overlay
+	local function dim(n, a) gui.set_color(n, vmath.vector4(INK.x, INK.y, INK.z, a)) return n end
+	self.overlay_title = text("", vmath.vector3(0, 360, 0), 1.1, o)
+	dim(text("SCORE", vmath.vector3(0, 270, 0), 0.45, o), 0.7)
+	self.clear_score = text("0", vmath.vector3(0, 190, 0), 2.4, o)
+	self.clear_best = text("", vmath.vector3(0, 88, 0), 0.6, o)
+	self.clear_combo = dim(text("", vmath.vector3(0, 28, 0), 0.5, o), 0.8)
+	self.clear_rank_label = dim(text("WORLD RANK", vmath.vector3(0, -40, 0), 0.45, o), 0.7)
+	self.clear_rank = text("", vmath.vector3(0, -115, 0), 1.9, o)
+	self.clear_status = dim(text("", vmath.vector3(0, -70, 0), 0.55, o), 0.85)
+	-- Next (main) and, below it, Again (replay this level).
+	self.overlay_btn, self.overlay_label = button("Next", vmath.vector3(0, -260, 0), vmath.vector3(340, 110, 0), BTN_MAIN, nil, o)
+	self.again_btn, self.again_label = button("Again", vmath.vector3(0, -390, 0), vmath.vector3(340, 90, 0), BTN, nil, o)
 	gui.set_enabled(self.overlay, false)
 
 	build_online_prompt(self, W, H)
@@ -340,7 +488,7 @@ local function sparkle(self, count)
 		gui.move_below(d, self.menu)
 		gui.set_yanchor(d, gui.ANCHOR_TOP)
 		gui.set_color(d, SPARKLE_COLORS[k % #SPARKLE_COLORS + 1])
-		gui.set_rotation(d, vmath.vector3(0, 0, 45))
+		gui.set_euler(d, vmath.vector3(0, 0, 45))
 		local angle = (k / count) * 2 * math.pi + math.random() * 0.6
 		local dist = 80 + math.random() * 80
 		local duration = 0.45 + math.random() * 0.35
@@ -370,9 +518,9 @@ local function show_gain(self, points)
 	self.hype = math.min(1.5, self.hype + 0.3 + 0.06 * place)
 	self.score_flash = 0.5
 	local tilt = (math.random() < 0.5 and -1 or 1) * math.min(14, 5 + place)
-	gui.cancel_animations(self.score_text, "rotation.z")
-	gui.set_rotation(self.score_text, vmath.vector3(0, 0, tilt))
-	gui.animate(self.score_text, "rotation.z", 0, gui.EASING_OUTELASTIC, 0.6)
+	gui.cancel_animations(self.score_text, "euler.z")
+	gui.set_euler(self.score_text, vmath.vector3(0, 0, tilt))
+	gui.animate(self.score_text, "euler.z", 0, gui.EASING_OUTELASTIC, 0.6)
 	-- Bounce the score itself.
 	gui.cancel_animations(self.score_text, "scale")
 	gui.set_scale(self.score_text, vmath.vector3(SCORE_SCALE * 1.2, SCORE_SCALE * 1.2, 1))
@@ -422,7 +570,7 @@ local function badge_burst(self, count, color)
 			vmath.vector3(5, 26 + 3 * power, 0))
 		gui.set_yanchor(r, gui.ANCHOR_TOP)
 		gui.move_below(r, self.combo_text)
-		gui.set_rotation(r, vmath.vector3(0, 0, math.deg(a) - 90))
+		gui.set_euler(r, vmath.vector3(0, 0, math.deg(a) - 90))
 		gui.set_color(r, k % 2 == 0 and vmath.vector4(1, 1, 1, 1) or color)
 		local dist = 75 + 12 * power + math.random() * 30
 		local d = 0.4 + math.random() * 0.2
@@ -431,9 +579,9 @@ local function badge_burst(self, count, color)
 		gui.animate(r, "color.w", 0, gui.EASING_INQUAD, d, 0, function() gui.delete_node(r) end)
 	end
 	-- Badge wobble and a full-marquee flash in the combo colour.
-	gui.cancel_animations(self.combo_text, "rotation.z")
-	gui.set_rotation(self.combo_text, vmath.vector3(0, 0, (count % 2 == 0) and 22 or -22))
-	gui.animate(self.combo_text, "rotation.z", 0, gui.EASING_OUTELASTIC, 0.7)
+	gui.cancel_animations(self.combo_text, "euler.z")
+	gui.set_euler(self.combo_text, vmath.vector3(0, 0, (count % 2 == 0) and 22 or -22))
+	gui.animate(self.combo_text, "euler.z", 0, gui.EASING_OUTELASTIC, 0.7)
 	self.bulb_flash, self.bulb_flash_color = 0.45, color
 end
 
@@ -478,9 +626,11 @@ end
 local function open_prompt(self, reason)
 	if gui.is_enabled(self.prompt) then return end
 	self.prompt_reason = reason
+	self.prompt_unlock_at = socket.gettime() + PROMPT_LOCK_SECS
 	local name = self.online_name or "AAA"
 	for k, slot in ipairs(self.prompt_slots) do
-		set_slot(slot, ALPHABET:find(name:sub(k, k), 1, true) or 1)
+		local ch = name:sub(k, k)
+		set_slot(slot, slot.alphabet:find(ch == "" and " " or ch, 1, true) or 1)
 	end
 	gui.set_enabled(self.prompt, true)
 	play_sfx("menu_open")
@@ -500,13 +650,94 @@ local function close_prompt(self, accepted)
 	end
 end
 
-local function show_overlay(self, title, label, action, sub)
+local function show_overlay(self, title)
 	set_menu(self, false)
-	gui.set_text(self.overlay_sub, sub or "")
 	gui.set_text(self.overlay_title, title)
-	gui.set_text(self.overlay_label, label)
-	self.overlay_action = action
 	gui.set_enabled(self.overlay, true)
+	-- Ignore taps for a moment, so frantic taps finishing the level don't skip this screen; the
+	-- button fades in when it starts working.
+	self.overlay_unlock_at = socket.gettime() + CLEAR_LOCK_SECS
+	self.overlay_press_ok = false
+	for _, n in ipairs({ self.overlay_btn, self.overlay_label, self.again_btn, self.again_label }) do
+		gui.cancel_animations(n, "color.w")
+		local c = gui.get_color(n)
+		gui.set_color(n, vmath.vector4(c.x, c.y, c.z, 0))
+		gui.animate(n, "color.w", 1, gui.EASING_OUTQUAD, 0.25, CLEAR_LOCK_SECS - 0.2)
+	end
+end
+
+local RANK_STATUS = {
+	sending = "Sending score...",
+	unranked = "Not in the top 50 this time",
+	queued = "Offline: your score will be sent later",
+	rejected = "Score not accepted online",
+}
+
+-- The world rank stamps in (with a burst for a real rank); other statuses show as a quiet line.
+local function reveal_rank(self, m)
+	local ranked = m.status == "ranked" and m.rank
+	gui.set_enabled(self.clear_rank_label, ranked and true or false)
+	gui.set_enabled(self.clear_rank, ranked and true or false)
+	gui.set_text(self.clear_status, ranked and "" or (RANK_STATUS[m.status] or ""))
+	if not ranked then return end
+	local r = m.rank
+	local color = (r == 1 and GOLD) or (r == 2 and SILVER) or (r == 3 and BRONZE) or ARCADE[3]
+	gui.set_text(self.clear_rank, "#" .. r)
+	gui.set_color(self.clear_rank, color)
+	stamp(self.clear_rank, 1.9, (r % 2 == 0) and 4 or -4)
+	local p = gui.get_position(self.clear_rank)
+	overlay_burst(self, p.x, p.y, color, r <= 3 and 3 or (r <= 10 and 2 or 1))
+	play_sfx("exit", r <= 3 and 1.6 or 1.35)
+end
+
+-- Start the clear screen: the score counts up from 0 (see update_clear), then NEW BEST! stamps in
+-- and any rank that has arrived is revealed.
+local function start_clear(self, m)
+	self.clear = { level = m.level, score = m.score, best = m.best, new_best = m.new_best, t = 0,
+		dur = math.min(1.6, 0.5 + m.score / 3000), done = false }
+	gui.set_text(self.clear_score, "0")
+	gui.set_color(self.clear_score, INK)
+	gui.set_text(self.clear_best, "")
+	local combo = m.best_combo or 0
+	gui.set_text(self.clear_combo, combo >= 2 and ("Best combo x" .. combo) or "")
+	gui.set_enabled(self.clear_rank_label, false)
+	gui.set_enabled(self.clear_rank, false)
+	gui.set_text(self.clear_status, "")
+	self.clear_rank_msg = nil
+	stamp(self.overlay_title, 1.1, 0, 1.3)
+end
+
+local function finish_clear(self)
+	local c = self.clear
+	c.done = true
+	gui.set_text(self.clear_score, tostring(c.score))
+	gui.set_color(self.clear_score, INK)
+	stamp(self.clear_score, 2.4, 0)
+	if c.new_best and c.score > 0 then
+		gui.set_text(self.clear_best, "NEW BEST!")
+		gui.set_color(self.clear_best, BTN_MAIN)
+		stamp(self.clear_best, 0.9, -6)
+		local p = gui.get_position(self.clear_best)
+		overlay_burst(self, p.x, p.y, BTN_MAIN, 2)
+		self.bulb_flash, self.bulb_flash_color = 0.6, BTN_MAIN
+	else
+		gui.set_text(self.clear_best, (c.best and c.best > c.score) and ("Best " .. c.best) or "")
+		gui.set_color(self.clear_best, vmath.vector4(INK.x, INK.y, INK.z, 0.8))
+		gui.set_scale(self.clear_best, vmath.vector3(0.6, 0.6, 1))
+		gui.set_euler(self.clear_best, vmath.vector3(0, 0, 0))
+	end
+	if self.clear_rank_msg then reveal_rank(self, self.clear_rank_msg) end
+end
+
+local function update_clear(self, dt)
+	local c = self.clear
+	if not c or c.done or not gui.is_enabled(self.overlay) then return end
+	c.t = c.t + dt
+	local f = math.min(1, c.t / c.dur)
+	local eased = 1 - (1 - f) ^ 3
+	gui.set_text(self.clear_score, tostring(math.floor(c.score * eased)))
+	gui.set_color(self.clear_score, ARCADE[math.floor(c.t * 18) % #ARCADE + 1])
+	if f >= 1 then finish_clear(self) end
 end
 
 function on_message(self, message_id, message)
@@ -530,17 +761,17 @@ function on_message(self, message_id, message)
 		end
 		self.score_target = message.score
 	elseif message_id == hash("won") then
-		local best = message.best_combo or 0
 		hide_combo(self, true)
-		local sub = "Score " .. message.score
-		if message.new_best then
-			sub = sub .. "   New best!"
-		elseif message.best and message.best > message.score then
-			sub = sub .. "   Best " .. message.best
+		self.won_level = message.level
+		show_overlay(self, "Level " .. message.level .. " clear!")
+		if message.debug then
+			-- Debug clear: fake a world rank (nothing was sent; the game replays the level on Next).
+			local level = message.level
+			timer.delay(0.4, false, function()
+				msg.post(".", "online_rank", { level = level, status = "ranked", rank = math.random(1, 12) })
+			end)
 		end
-		if best >= 2 then sub = sub .. "\nBest combo x" .. best end
-		self.won_level, self.won_sub = message.level, sub -- the online rank line is added when it arrives
-		show_overlay(self, "Level " .. message.level .. " clear!", "Next", "next", sub)
+		start_clear(self, message)
 		if not message.online then
 			-- Offer online scores over the clear screen, after a moment to take in the result.
 			local level = message.level
@@ -549,23 +780,26 @@ function on_message(self, message_id, message)
 			end)
 		end
 	elseif message_id == hash("online") then
-		self.online_on, self.online_name = message.on, message.name
+		self.online_on, self.online_name, self.online_id = message.on, message.name, message.id
 		gui.set_text(self.online_label, message.on and ("Online scores: " .. (message.name or "On")) or "Online scores: Off")
 	elseif message_id == hash("levels") then
 		if gui.is_enabled(self.levels) then render_levels(self, message) end
+	elseif message_id == hash("debug_clear_button") then
+		-- Test builds only (see DEBUG_CLEAR in game.script): bottom-centre, under everything else.
+		local b = gui.new_box_node(vmath.vector3(self.W / 2, 70, 0), vmath.vector3(300, 70, 0))
+		gui.set_color(b, vmath.vector4(0.75, 0.15, 0.2, 0.85))
+		gui.set_yanchor(b, gui.ANCHOR_BOTTOM)
+		gui.move_below(b, self.menu)
+		local t = text("DEBUG CLEAR", vmath.vector3(0, 0, 0), 0.5, b)
+		gui.set_inherit_alpha(t, false)
+		self.debug_btn = b
 	elseif message_id == hash("online_prompt") then
 		open_prompt(self, message.reason)
 	elseif message_id == hash("online_rank") then
 		-- Only for the level-clear screen that's showing; later updates for other levels are ignored.
 		if gui.is_enabled(self.overlay) and message.level == self.won_level then
-			local line = ({
-				sending = "Sending score...",
-				ranked = "Online rank #" .. tostring(message.rank),
-				unranked = "Online: not in the top 50",
-				queued = "Online: offline, will retry",
-				rejected = "Online: score not accepted",
-			})[message.status]
-			if line then gui.set_text(self.overlay_sub, self.won_sub .. "\n" .. line) end
+			-- Hold the reveal until the score has finished counting up.
+			if self.clear and self.clear.done then reveal_rank(self, message) else self.clear_rank_msg = message end
 		end
 	elseif message_id == hash("combo") then
 		show_combo(self, message.count)
@@ -609,6 +843,7 @@ end
 
 function update(self, dt)
 	update_marquee(self, dt)
+	update_clear(self, dt)
 	-- Count the displayed score up toward the target: fast for big jumps, at least 1 per frame.
 	if self.score_shown < self.score_target then
 		local step = math.max(1, math.floor((self.score_target - self.score_shown) * math.min(1, dt * 6)))
@@ -620,7 +855,7 @@ end
 function on_input(self, action_id, action)
 	if action_id ~= TOUCH then return false end
 	if gui.is_enabled(self.prompt) then
-		if action.pressed then
+		if action.pressed and socket.gettime() >= (self.prompt_unlock_at or 0) then
 			local x, y = action.x, action.y
 			for _, slot in ipairs(self.prompt_slots) do
 				if gui.pick_node(slot.up, x, y) or gui.pick_node(slot.box, x, y) then
@@ -638,6 +873,25 @@ function on_input(self, action_id, action)
 			end
 		end
 		-- Keep the rest of this touch (and anything under the panel) away from the menu and board.
+		self.swallow = not action.released
+		return true
+	end
+	if gui.is_enabled(self.board) then
+		if action.pressed then
+			local x, y = action.x, action.y
+			if gui.pick_node(self.board_back, x, y) then
+				play_sfx("tap")
+				gui.set_enabled(self.board, false) -- back to the pause menu
+			elseif gui.is_enabled(self.board_prev) and gui.pick_node(self.board_prev, x, y) then
+				play_sfx("tap")
+				self.board_page = self.board_page - 1
+				render_board(self)
+			elseif gui.is_enabled(self.board_next) and gui.pick_node(self.board_next, x, y) then
+				play_sfx("tap")
+				self.board_page = self.board_page + 1
+				render_board(self)
+			end
+		end
 		self.swallow = not action.released
 		return true
 	end
@@ -669,9 +923,17 @@ function on_input(self, action_id, action)
 		return true
 	end
 	if gui.is_enabled(self.overlay) then
-		if action.released and gui.pick_node(self.overlay_btn, action.x, action.y) then
-			play_sfx("tap")
-			msg.post(GAME, self.overlay_action)
+		-- A tap counts only if it both started and ended after the lock-out.
+		local unlocked = socket.gettime() >= (self.overlay_unlock_at or 0)
+		if action.pressed then self.overlay_press_ok = unlocked end
+		if action.released and self.overlay_press_ok and unlocked then
+			local choice = (gui.pick_node(self.overlay_btn, action.x, action.y) and "next")
+				or (gui.pick_node(self.again_btn, action.x, action.y) and "restart")
+			if choice then
+				self.overlay_press_ok = false
+				play_sfx("tap")
+				msg.post(GAME, choice)
+			end
 		end
 		return true -- the overlay blocks the board
 	end
@@ -694,6 +956,10 @@ function on_input(self, action_id, action)
 			msg.post(SFX, "toggle")
 			play_sfx("tap") -- audible only when turning sound on
 			close = false
+		elseif gui.pick_node(self.board_btn, x, y) then
+			play_sfx("tap")
+			open_leaderboard(self)
+			close = false
 		elseif gui.pick_node(self.levels_btn, x, y) then
 			play_sfx("tap")
 			gui.set_enabled(self.levels, true)
@@ -715,6 +981,10 @@ function on_input(self, action_id, action)
 			close = false
 		end
 		if close then set_menu(self, false) end
+		self.swallow = not action.released
+		return true
+	elseif self.debug_btn and gui.pick_node(self.debug_btn, x, y) then
+		msg.post(GAME, "debug_clear")
 		self.swallow = not action.released
 		return true
 	elseif gui.pick_node(self.menu_btn, x, y) then

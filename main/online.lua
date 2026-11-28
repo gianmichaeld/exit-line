@@ -10,7 +10,7 @@
 -- in a queue (the best per level), saved with them, and are retried later.
 --
 -- Tells the HUD:
---   "online"      { on = bool, name = "ABC" | nil }
+--   "online"      { on = bool, name = "ABC" | nil, id = player id | nil }  (id lets the HUD find your row)
 --   "online_rank" { level, status = "sending" | "ranked" | "unranked" | "queued" | "rejected", rank = n|nil }
 
 local levelgen = require "main.levelgen"
@@ -54,6 +54,10 @@ local function active()
 	return state.on and state.name ~= nil
 end
 
+local function notify()
+	tell_hud("online", { on = active(), name = state.name, id = state.id })
+end
+
 local flush -- forward declaration
 
 local function schedule_retry()
@@ -72,6 +76,7 @@ local function register(after)
 		if data and type(data.id) == "string" and type(data.token) == "string" then
 			state.id, state.token = data.id, data.token
 			save()
+			notify()
 			after()
 		else
 			report_waiting()
@@ -132,7 +137,7 @@ end
 function M.init()
 	local data = sys.load(SAVE_FILE) or {}
 	state = { on = data.on == true, name = data.name, id = data.id, token = data.token, queue = data.queue or {} }
-	tell_hud("online", { on = active(), name = state.name })
+	notify()
 	flush()
 end
 
@@ -140,21 +145,21 @@ function M.is_on()
 	return active()
 end
 
--- Turn online scores on with the player's initials: required, exactly 3 letters A-Z (like old
+-- Turn online scores on with the player's initials: required, 2 or 3 letters A-Z (like old
 -- arcade games). Without valid initials nothing changes.
 function M.enable(name)
-	if type(name) ~= "string" or not name:match("^[A-Z][A-Z][A-Z]$") then return false end
+	if type(name) ~= "string" or not name:match("^[A-Z][A-Z][A-Z]?$") then return false end
 	state.name = name
 	state.on = true
 	save()
-	tell_hud("online", { on = true, name = state.name })
+	notify()
 	flush()
 end
 
 function M.disable()
 	state.on = false
 	save()
-	tell_hud("online", { on = false, name = state.name })
+	notify()
 end
 
 -- Queue a cleared level's score (kept only if it beats what's already queued for that level) and

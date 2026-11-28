@@ -12,8 +12,9 @@ Every level is generated procedurally and is guaranteed to be solvable.
 - **Drag** to rotate the cube
 - **Tap** an arrow to send it
 - **Pinch** to zoom, **two-finger drag** to pan
-- **☰ menu** (top right): Resume, Levels, Restart, Sound on/off, Online scores (shows your initials when on)
+- **☰ menu** (top right): Resume, Levels, Leaderboard, Restart, Sound on/off, Online scores (shows your initials when on)
 - **Levels**: replay any level you've beaten (with your best score), or jump back to your furthest level
+- **Leaderboard**: the current level's world top 50 (your row is highlighted)
 
 ## Scoring
 
@@ -30,8 +31,8 @@ a positive score drains by 1 point per second.
 ## Online scores
 
 Off by default. While they're off, the game offers them at every start and after each cleared
-level, and from the ☰ menu. Turning them on asks for your initials: three letters, like old arcade
-games (required; they're shown on the leaderboards). Each cleared level's score is then sent to
+level, and from the ☰ menu. Turning them on asks for your initials: two or three letters, like old
+arcade games (required; they're shown on the leaderboards). Each cleared level's score is then sent to
 [exit-line-svc](https://github.com/gianmichaeld/exit-line-svc) and ranked against everyone's
 best for that level. The level-clear screen shows your rank (top 50). The leaderboards are
 public files at `https://scores.exit-line.net/v{gen}/{level}.json`, where `gen` is the level
@@ -83,6 +84,10 @@ In `game.project`, section `[exitline]`:
 | `density` | `1.0` | Share of cells covered by lines; `1.0` fills every cell where possible |
 
 Override them for a single build: `COMPLEXITY=1.5 DENSITY=0.9 ./build-android.sh emu`
+
+For testing the level-clear screen, a build with `[exitline] debug_clear = 1` (pass a settings
+file to bob with `--settings`) shows a **DEBUG CLEAR** button that ends the level with 3000 points.
+Nothing is saved or sent online, and a world rank is faked. Release builds never set it.
 
 ## Project layout
 

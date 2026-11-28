@@ -26,6 +26,10 @@ local COMPLEXITY = sys.get_config_number("exitline.complexity", 1.0)
 -- Build setting [exitline] density: share of cells covered by lines (1.0 = every cell).
 local DENSITY = sys.get_config_number("exitline.density", 0.97)
 local TAP_SLOP = 12 -- pixels a press can move and still count as a tap
+-- Test builds only: a DEBUG CLEAR button ends the level with a fixed score (see debug_clear below).
+-- Off unless the build sets [exitline] debug_clear = 1; build-release.sh never does.
+local DEBUG_CLEAR = sys.get_config_int("exitline.debug_clear", 0) == 1
+local DEBUG_CLEAR_SCORE = 3000
 local MAX_REPLAY_TAPS = 500 -- longer replays aren't sent (keeps posts and the save file small)
 
 -- Arrow shape, in cell units
@@ -270,6 +274,7 @@ local function start_level(self, level)
 	-- Replay for online scores: every accepted tap as { seconds since start, face, head i, head j }.
 	self.replay, self.level_start = {}, socket.gettime()
 	self.pending_win = nil
+	self.debug_cleared = false
 	self.level_reached = math.max(self.level_reached or level, level) -- replays never lower progress
 	save_progress(self)
 
@@ -373,6 +378,21 @@ local function finish(self)
 	end)
 end
 
+-- Show the clear screen with a fixed score, for testing it. Nothing is saved (no best, no
+-- progress) and nothing is sent online; the HUD fakes a world rank.
+local function debug_clear(self)
+	if not DEBUG_CLEAR or self.locked then return end
+	self.locked = true
+	self.debug_cleared = true
+	self.score = DEBUG_CLEAR_SCORE
+	send_state(self, "gain")
+	timer.delay(0.7, false, function()
+		play_sfx("win")
+		msg.post(HUD, "won", { level = self.level, best_combo = 7, score = self.score,
+			best = self.bests[self.level], new_best = true, online = true, debug = true })
+	end)
+end
+
 local function try_move(self, a)
 	self.idle_time = 0 -- a tap restarts the idle countdown
 	if a.anim and a.anim.kind == "exit" then return end
@@ -430,6 +450,7 @@ function init(self)
 	self.bests = bests
 	start_level(self, level)
 	online.init() -- tells the HUD the setting and sends any scores still waiting
+	if DEBUG_CLEAR then msg.post(HUD, "debug_clear_button") end
 	-- While online scores are off, offer them at every start.
 	if not online.is_on() then msg.post(HUD, "online_prompt", { reason = "start" }) end
 end
@@ -500,7 +521,10 @@ function on_message(self, message_id, message, sender)
 	elseif message_id == hash("restart") then
 		start_level(self, self.level)
 	elseif message_id == hash("next") then
-		start_level(self, self.level + 1)
+		-- After a debug clear nothing was saved, so Next replays instead of unlocking a level.
+		start_level(self, self.debug_cleared and self.level or self.level + 1)
+	elseif message_id == hash("debug_clear") then
+		debug_clear(self)
 	elseif message_id == hash("online_enable") then
 		-- From the online-scores panel: turn on with these initials, and send the level just cleared
 		-- if the panel was offered on its clear screen.
