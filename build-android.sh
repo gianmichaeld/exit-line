@@ -30,6 +30,7 @@ if [[ -n "${COMPLEXITY:-}" || -n "${DENSITY:-}" ]]; then
   cat .internal/overrides.ini
 fi
 
+rm -rf bundle # so the APK found below is always this build's
 bob --archive --platform armv7-android "${SETTINGS[@]}" \
     --architectures armv7-android,arm64-android,x86_64-android \
     --bundle-format apk --variant debug --bundle-output bundle \
