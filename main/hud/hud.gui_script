@@ -14,7 +14,21 @@ local LOSS_COLOR = vmath.vector4(1.0, 0.45, 0.45, 1)
 local SPARKLE_COLORS = {
 	vmath.vector4(1.0, 0.95, 0.6, 1), vmath.vector4(1.0, 0.8, 0.3, 1), vmath.vector4(1.0, 1.0, 1.0, 1),
 }
-local SCORE_SCALE = 0.8
+local SCORE_SCALE = 1.8
+local SCORE_Y_FROM_TOP = 210 -- score sits centred above the cube
+local COMBO_SCALE = 0.75 -- the "x3" badge at the score's upper right
+local GAIN_SIDE = 215 -- +X / -N float outside the marquee ring
+-- Pinball marquee: a ring of chasing bulbs around the score.
+local BULBS = 28
+local BULB_SIZE = 13
+local RING_RY = 78
+local BULB_OFF = vmath.vector4(0.42, 0.34, 0.16, 0.55)
+local BULB_ON = vmath.vector4(1.0, 0.85, 0.35, 1)
+local ARCADE = {
+	vmath.vector4(1.0, 0.25, 0.55, 1), vmath.vector4(1.0, 0.85, 0.2, 1), vmath.vector4(0.25, 0.95, 1.0, 1),
+	vmath.vector4(0.55, 1.0, 0.35, 1), vmath.vector4(0.8, 0.45, 1.0, 1), vmath.vector4(1.0, 0.55, 0.2, 1),
+}
+local BIG_COMBO = 5 -- from here the badge gets its own burst
 -- Effect budgets keep fast combos well inside the GUI node limit (hud.gui max_nodes).
 local MAX_SPARKLES = 150
 local MAX_GAIN_STACK = 4
@@ -63,14 +77,29 @@ function init(self)
 	gui.set_yanchor(self.level_text, gui.ANCHOR_TOP)
 	gui.set_xanchor(self.level_text, gui.ANCHOR_LEFT)
 
-	-- Score, top right next to the menu button; it counts up toward the real value in update().
+	-- Score, big and centred above the cube; it counts up toward the real value in update().
 	self.W, self.H = W, H
-	self.score_text = text("0", vmath.vector3(W - 115, H - 80, 0), SCORE_SCALE)
-	gui.set_pivot(self.score_text, gui.PIVOT_E)
-	top_right(self.score_text)
+	self.score_y = H - SCORE_Y_FROM_TOP
+	self.score_text = text("0", vmath.vector3(W / 2, self.score_y, 0), SCORE_SCALE)
+	gui.set_yanchor(self.score_text, gui.ANCHOR_TOP)
 	self.score_shown, self.score_target = 0, 0
 
-	self.combo_text = text("", vmath.vector3(W / 2, H - 230, 0), 1.0)
+	-- Marquee bulbs (positions set by layout_score()); animated every frame in update().
+	self.bulbs = {}
+	for i = 1, BULBS do
+		local b = gui.new_pie_node(vmath.vector3(W / 2, self.score_y, 0), vmath.vector3(BULB_SIZE, BULB_SIZE, 0))
+		gui.set_perimeter_vertices(b, 12)
+		gui.set_yanchor(b, gui.ANCHOR_TOP)
+		gui.set_color(b, BULB_OFF)
+		gui.move_below(b, self.score_text)
+		self.bulbs[i] = b
+	end
+	self.t, self.chase, self.hype = 0, 0, 0 -- hype: how wild the marquee is right now (decays)
+	self.score_flash, self.bulb_flash = 0, 0 -- seconds left of colour cycling / all-bulbs flash
+
+	-- Combo badge ("x3"), tucked against the score's upper-right corner; see layout_score().
+	self.combo_text = text("", vmath.vector3(W / 2, self.score_y, 0), COMBO_SCALE)
+	gui.set_pivot(self.combo_text, gui.PIVOT_SW)
 	gui.set_yanchor(self.combo_text, gui.ANCHOR_TOP)
 	gui.set_color(self.combo_text, vmath.vector4(1, 1, 1, 0))
 
@@ -110,17 +139,33 @@ end
 
 -- Score flair -----------------------------------------------------------
 
-local function top_right_node(n)
-	gui.set_yanchor(n, gui.ANCHOR_TOP)
-	gui.set_xanchor(n, gui.ANCHOR_RIGHT)
+-- Keep the combo badge hugging the score's upper-right corner, and the bulb ring around the
+-- score, as the number grows.
+local function layout_score(self)
+	-- The UI font (Vera Mono, size 48) is monospaced: each character advances ~29 px at scale 1.
+	local half = #gui.get_text(self.score_text) * 29 * SCORE_SCALE / 2
+	gui.set_position(self.combo_text, vmath.vector3(self.W / 2 + half + 6, self.score_y + 22, 0))
+	local rx = math.max(190, half + 75)
+	if rx ~= self.ring_rx then
+		self.ring_rx = rx
+		for i, b in ipairs(self.bulbs) do
+			local a = (i - 1) / BULBS * 2 * math.pi
+			gui.set_position(b, vmath.vector3(self.W / 2 + math.cos(a) * rx, self.score_y + math.sin(a) * RING_RY, 0))
+		end
+	end
 end
 
--- Floating "+X" / "-1" next to the score: rises (gain) or falls (loss) while fading.
-local function float_text(self, str, color, from_y, to_y, scale, duration)
-	local n = text(str, vmath.vector3(self.W - 150, from_y, 0), scale)
+local function set_score_text(self, value)
+	gui.set_text(self.score_text, tostring(value))
+	layout_score(self)
+end
+
+-- Floating "+X" / "-1" beside the score: rises (gain, right side) or falls (loss, left side) while fading.
+local function float_text(self, str, color, x, pivot, from_y, to_y, scale, duration)
+	local n = text(str, vmath.vector3(x, from_y, 0), scale)
 	gui.move_below(n, self.menu) -- effects stay under the menu and level-clear screens
-	gui.set_pivot(n, gui.PIVOT_CENTER)
-	top_right_node(n)
+	gui.set_pivot(n, pivot)
+	gui.set_yanchor(n, gui.ANCHOR_TOP)
 	gui.set_color(n, color)
 	gui.animate(n, "position.y", to_y, gui.EASING_OUTQUAD, duration)
 	gui.animate(n, "color.w", 0, gui.EASING_INQUAD, duration, 0, function() gui.delete_node(n) end)
@@ -129,18 +174,18 @@ end
 
 -- A burst of little diamonds flying out of the score.
 local function sparkle(self, count)
-	local cx, cy = self.W - 150, self.H - 80
+	local cx, cy = self.W / 2, self.score_y
 	self.sparkles = self.sparkles or 0
 	count = math.min(count, MAX_SPARKLES - self.sparkles)
 	for k = 1, count do
 		self.sparkles = self.sparkles + 1
 		local d = gui.new_box_node(vmath.vector3(cx, cy, 0), vmath.vector3(10, 10, 0))
 		gui.move_below(d, self.menu)
-		top_right_node(d)
+		gui.set_yanchor(d, gui.ANCHOR_TOP)
 		gui.set_color(d, SPARKLE_COLORS[k % #SPARKLE_COLORS + 1])
 		gui.set_rotation(d, vmath.vector3(0, 0, 45))
 		local angle = (k / count) * 2 * math.pi + math.random() * 0.6
-		local dist = 45 + math.random() * 55
+		local dist = 80 + math.random() * 80
 		local duration = 0.45 + math.random() * 0.35
 		gui.animate(d, "position", vmath.vector3(cx + math.cos(angle) * dist, cy + math.sin(angle) * dist, 0),
 			gui.EASING_OUTCUBIC, duration)
@@ -154,29 +199,85 @@ end
 
 local function show_gain(self, points)
 	-- Stack under any "+X" still floating so quick combo hits stay readable.
+	-- Take the next slot in turn (from the top once none are floating), so a 5th hit can't land
+	-- on a "+X" that's still showing.
 	self.gains_active = (self.gains_active or 0) + 1
-	local slot = (self.gains_active - 1) % MAX_GAIN_STACK
-	local y = self.H - 140 - 42 * slot
-	float_text(self, "+" .. points, GAIN_COLOR, y, y + 30, 0.75, 0.9)
+	self.gain_slot = self.gains_active == 1 and 0 or ((self.gain_slot or 0) + 1) % MAX_GAIN_STACK
+	local slot = self.gain_slot
+	local y = self.score_y - 15 - 42 * slot
+	float_text(self, "+" .. points, GAIN_COLOR, self.W / 2 + GAIN_SIDE, gui.PIVOT_W, y, y + 30, 0.75, 0.9)
 	timer.delay(0.9, false, function() self.gains_active = self.gains_active - 1 end)
 	sparkle(self, 6 + 2 * math.min(5, math.floor(points / 10)))
+	-- Arcade mode: bulbs chase faster in colour, the digits cycle colours and wobble.
+	local place = math.floor(points / 10)
+	self.hype = math.min(1.5, self.hype + 0.3 + 0.06 * place)
+	self.score_flash = 0.5
+	local tilt = (math.random() < 0.5 and -1 or 1) * math.min(14, 5 + place)
+	gui.cancel_animations(self.score_text, "rotation.z")
+	gui.set_rotation(self.score_text, vmath.vector3(0, 0, tilt))
+	gui.animate(self.score_text, "rotation.z", 0, gui.EASING_OUTELASTIC, 0.6)
 	-- Bounce the score itself.
 	gui.cancel_animations(self.score_text, "scale")
-	gui.set_scale(self.score_text, vmath.vector3(SCORE_SCALE * 1.35, SCORE_SCALE * 1.35, 1))
+	gui.set_scale(self.score_text, vmath.vector3(SCORE_SCALE * 1.2, SCORE_SCALE * 1.2, 1))
 	gui.animate(self.score_text, "scale", vmath.vector3(SCORE_SCALE, SCORE_SCALE, 1), gui.EASING_OUTBACK, 0.35)
 end
 
 local function show_loss(self, points)
-	float_text(self, "-" .. points, LOSS_COLOR, self.H - 120, self.H - 190, 0.6, 0.8)
+	float_text(self, "-" .. points, LOSS_COLOR, self.W / 2 - GAIN_SIDE, gui.PIVOT_E, self.score_y, self.score_y - 70, 0.6, 0.8)
 	play_sfx("tick")
 end
 
 -- A miss: big red "-N" dropping away and the score flashing red.
 local function show_miss(self, points)
-	float_text(self, "-" .. points, LOSS_COLOR, self.H - 125, self.H - 230, 0.9, 1.1)
+	float_text(self, "-" .. points, LOSS_COLOR, self.W / 2 - GAIN_SIDE, gui.PIVOT_E, self.score_y, self.score_y - 105, 0.9, 1.1)
+	self.score_flash, self.hype = 0, 0
 	gui.cancel_animations(self.score_text, "color")
 	gui.set_color(self.score_text, LOSS_COLOR)
 	gui.animate(self.score_text, "color", INK, gui.EASING_INQUAD, 0.8)
+end
+
+-- Big combos: a shockwave ring and rays bursting out of the badge itself.
+local function badge_burst(self, count, color)
+	local p = gui.get_position(self.combo_text)
+	local label_w = #gui.get_text(self.combo_text) * 29 * COMBO_SCALE
+	local cx, cy = p.x + label_w / 2, p.y + 18
+	local power = math.min(count - BIG_COMBO, 6) -- grows with the combo, capped
+	-- Shockwave: a ring that expands and fades.
+	for k = 0, 1 do
+		local ring = gui.new_pie_node(vmath.vector3(cx, cy, 0), vmath.vector3(30, 30, 0))
+		gui.set_perimeter_vertices(ring, 32)
+		gui.set_inner_radius(ring, 12)
+		gui.set_yanchor(ring, gui.ANCHOR_TOP)
+		gui.move_below(ring, self.combo_text) -- the number stays readable on top of its burst
+		gui.set_color(ring, k == 0 and color or vmath.vector4(1, 1, 1, 1))
+		local size = 170 + 25 * power - 50 * k
+		local d = 0.45 + 0.1 * k
+		gui.animate(ring, "size", vmath.vector3(size, size, 0), gui.EASING_OUTCUBIC, d, 0.05 * k)
+		gui.animate(ring, "inner_radius", size / 2 - 3, gui.EASING_OUTCUBIC, d, 0.05 * k)
+		gui.animate(ring, "color.w", 0, gui.EASING_INQUAD, d, 0.05 * k, function() gui.delete_node(ring) end)
+	end
+	-- Rays: thin streaks shooting outward, alternating combo colour and white.
+	local rays = 12 + 2 * power
+	local spin = math.random() * 2 * math.pi
+	for k = 1, rays do
+		local a = spin + (k / rays) * 2 * math.pi
+		local r = gui.new_box_node(vmath.vector3(cx + math.cos(a) * 20, cy + math.sin(a) * 20, 0),
+			vmath.vector3(5, 26 + 3 * power, 0))
+		gui.set_yanchor(r, gui.ANCHOR_TOP)
+		gui.move_below(r, self.combo_text)
+		gui.set_rotation(r, vmath.vector3(0, 0, math.deg(a) - 90))
+		gui.set_color(r, k % 2 == 0 and vmath.vector4(1, 1, 1, 1) or color)
+		local dist = 75 + 12 * power + math.random() * 30
+		local d = 0.4 + math.random() * 0.2
+		gui.animate(r, "position", vmath.vector3(cx + math.cos(a) * dist, cy + math.sin(a) * dist, 0), gui.EASING_OUTQUAD, d)
+		gui.animate(r, "scale", vmath.vector3(0.3, 0.3, 1), gui.EASING_INQUAD, d)
+		gui.animate(r, "color.w", 0, gui.EASING_INQUAD, d, 0, function() gui.delete_node(r) end)
+	end
+	-- Badge wobble and a full-marquee flash in the combo colour.
+	gui.cancel_animations(self.combo_text, "rotation.z")
+	gui.set_rotation(self.combo_text, vmath.vector3(0, 0, (count % 2 == 0) and 22 or -22))
+	gui.animate(self.combo_text, "rotation.z", 0, gui.EASING_OUTELASTIC, 0.7)
+	self.bulb_flash, self.bulb_flash_color = 0.45, color
 end
 
 local function show_combo(self, count)
@@ -185,14 +286,17 @@ local function show_combo(self, count)
 	for _, c in ipairs(COMBO_COLORS) do
 		if count >= c[1] then color = c[2] end
 	end
-	gui.set_text(n, "COMBO x" .. count)
+	gui.set_text(n, "x" .. count)
+	layout_score(self)
 	gui.cancel_animations(n, "scale")
 	gui.cancel_animations(n, "color.w")
 	gui.set_color(n, color)
 	-- Pop in, settling a little bigger for every step of the combo.
-	local size = 0.9 + 0.08 * math.min(count, 10)
-	gui.set_scale(n, vmath.vector3(size * 1.6, size * 1.6, 1))
+	local size = COMBO_SCALE * (1 + 0.06 * math.min(count, 10))
+	local pop = count >= BIG_COMBO and 2.3 or 1.6
+	gui.set_scale(n, vmath.vector3(size * pop, size * pop, 1))
 	gui.animate(n, "scale", vmath.vector3(size, size, 1), gui.EASING_OUTBACK, 0.25)
+	if count >= BIG_COMBO then badge_burst(self, count, color) end
 	-- Linger while the chain can still continue, then fade.
 	gui.animate(n, "color.w", 0, gui.EASING_INQUAD, 0.35, 0.8)
 end
@@ -239,7 +343,7 @@ function on_message(self, message_id, message)
 		end
 		if message.score < self.score_shown then
 			self.score_shown = message.score -- drain or level restart: snap down
-			gui.set_text(self.score_text, tostring(message.score))
+			set_score_text(self, message.score)
 		end
 		self.score_target = message.score
 	elseif message_id == hash("won") then
@@ -262,12 +366,44 @@ function on_message(self, message_id, message)
 	end
 end
 
+local function update_marquee(self, dt)
+	if not self.ring_rx then layout_score(self) end -- first frame: place the bulbs
+	self.t = self.t + dt
+	self.hype = math.max(0, self.hype - dt * 0.7)
+	self.chase = self.chase + dt * (4 + 22 * self.hype) -- idle "attract mode" crawl, racing when hyped
+	local step = math.floor(self.chase)
+	local flashing = self.bulb_flash > 0
+	if flashing then self.bulb_flash = self.bulb_flash - dt end
+	local blink = math.floor(self.t * 14) % 2 == 0
+	for i, b in ipairs(self.bulbs) do
+		local color
+		if flashing then
+			color = ((i % 2 == 0) == blink) and self.bulb_flash_color or vmath.vector4(1, 1, 1, 1)
+		elseif (i + step) % 4 == 0 or (self.hype > 0.6 and (i + step) % 2 == 0) then
+			color = self.hype > 0.05 and ARCADE[(i + step) % #ARCADE + 1] or BULB_ON
+		else
+			color = BULB_OFF
+		end
+		gui.set_color(b, color)
+	end
+	-- Score digits cycle arcade colours for a moment after each gain.
+	if self.score_flash > 0 then
+		self.score_flash = self.score_flash - dt
+		if self.score_flash > 0 then
+			gui.set_color(self.score_text, ARCADE[math.floor(self.t * 24) % #ARCADE + 1])
+		else
+			gui.set_color(self.score_text, INK)
+		end
+	end
+end
+
 function update(self, dt)
+	update_marquee(self, dt)
 	-- Count the displayed score up toward the target: fast for big jumps, at least 1 per frame.
 	if self.score_shown < self.score_target then
 		local step = math.max(1, math.floor((self.score_target - self.score_shown) * math.min(1, dt * 6)))
 		self.score_shown = math.min(self.score_target, self.score_shown + step)
-		gui.set_text(self.score_text, tostring(self.score_shown))
+		set_score_text(self, self.score_shown)
 	end
 end
 
