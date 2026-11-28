@@ -17,6 +17,7 @@ Files in `main/sfx/` (renamed from the pack's OGG versions, otherwise unmodified
 | `menu_open.ogg` | `Abstract/abs-popup-2-fast.ogg` |
 | `menu_close.ogg` | `Abstract/abs-popdown-2-fast.ogg` |
 | `tap.ogg` | `Abstract/abs-pointer-6.ogg` |
+| `tick.ogg` | `Abstract/abs-popdown-7.ogg` |
 
 ## Engine
 

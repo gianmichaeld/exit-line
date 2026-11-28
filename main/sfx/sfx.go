@@ -34,3 +34,7 @@ components {
   id: "tap"
   component: "/main/sfx/tap.sound"
 }
+components {
+  id: "tick"
+  component: "/main/sfx/tick.sound"
+}

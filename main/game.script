@@ -217,8 +217,10 @@ local function play_sfx(name, speed)
 	msg.post(SFX, "play", { name = name, speed = speed })
 end
 
-local function send_state(self)
-	msg.post(HUD, "state", { level = self.level, lives = self.lives, score = self.score })
+-- reason tells the HUD why the score changed: "gain" (points scored) or
+-- "decay" (idle drain), so it can show +X / -1. nil for anything else.
+local function send_state(self, reason)
+	msg.post(HUD, "state", { level = self.level, lives = self.lives, score = self.score, reason = reason })
 end
 
 local function clear_board(self)
@@ -380,7 +382,7 @@ local function try_move(self, a)
 		a.anim = { kind = "exit", t = 0 }
 		self.moving[a] = true
 		self.left = self.left - 1
-		send_state(self)
+		send_state(self, "gain")
 		if self.left == 0 then finish(self, true) end
 	else
 		a.anim = { kind = "bump", t = 0, dur = 0.18 + 0.06 * k, travel = (k - 1) + 0.3 }
@@ -457,7 +459,7 @@ local function idle_decay(self)
 	if lost >= 1 then
 		self.idle_time = self.idle_time - lost / IDLE_DECAY_PER_SEC
 		self.score = math.max(0, self.score - lost)
-		send_state(self)
+		send_state(self, "decay")
 	end
 end
 

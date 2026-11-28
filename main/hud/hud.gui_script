@@ -11,6 +11,12 @@ local BTN = vmath.vector4(0.24, 0.28, 0.38, 1)
 local BTN_MAIN = vmath.vector4(0.98, 0.62, 0.36, 1)
 local HEART_ON = vmath.vector4(1.0, 0.38, 0.42, 1)
 local HEART_OFF = vmath.vector4(0.3, 0.32, 0.4, 1)
+local GAIN_COLOR = vmath.vector4(1.0, 0.86, 0.35, 1)
+local LOSS_COLOR = vmath.vector4(1.0, 0.45, 0.45, 1)
+local SPARKLE_COLORS = {
+	vmath.vector4(1.0, 0.95, 0.6, 1), vmath.vector4(1.0, 0.8, 0.3, 1), vmath.vector4(1.0, 1.0, 1.0, 1),
+}
+local SCORE_SCALE = 0.8
 local MENU_BG = vmath.vector4(0.05, 0.06, 0.1, 0.88)
 
 -- Combo colours by size: x2, x3-4, x5-7, x8+
@@ -66,7 +72,8 @@ function init(self)
 	end
 
 	-- Score, under the lives; it counts up toward the real value in update().
-	self.score_text = text("0", vmath.vector3(W - 115, H - 145, 0), 0.8)
+	self.W, self.H = W, H
+	self.score_text = text("0", vmath.vector3(W - 115, H - 145, 0), SCORE_SCALE)
 	gui.set_pivot(self.score_text, gui.PIVOT_E)
 	top_right(self.score_text)
 	self.score_shown, self.score_target = 0, 0
@@ -105,6 +112,60 @@ function init(self)
 	self.overlay_sub = text("", vmath.vector3(0, 35, 0), 0.65, self.overlay)
 	self.overlay_btn, self.overlay_label = button("", vmath.vector3(0, -60, 0), vmath.vector3(340, 110, 0), BTN_MAIN, nil, self.overlay)
 	gui.set_enabled(self.overlay, false)
+end
+
+-- Score flair -----------------------------------------------------------
+
+local function top_right_node(n)
+	gui.set_yanchor(n, gui.ANCHOR_TOP)
+	gui.set_xanchor(n, gui.ANCHOR_RIGHT)
+end
+
+-- Floating "+X" / "-1" next to the score: rises (gain) or falls (loss) while fading.
+local function float_text(self, str, color, from_y, to_y, scale, duration)
+	local n = text(str, vmath.vector3(self.W - 150, from_y, 0), scale)
+	gui.set_pivot(n, gui.PIVOT_CENTER)
+	top_right_node(n)
+	gui.set_color(n, color)
+	gui.animate(n, "position.y", to_y, gui.EASING_OUTQUAD, duration)
+	gui.animate(n, "color.w", 0, gui.EASING_INQUAD, duration, 0, function() gui.delete_node(n) end)
+	return n
+end
+
+-- A burst of little diamonds flying out of the score.
+local function sparkle(self, count)
+	local cx, cy = self.W - 150, self.H - 145
+	for k = 1, count do
+		local d = gui.new_box_node(vmath.vector3(cx, cy, 0), vmath.vector3(10, 10, 0))
+		top_right_node(d)
+		gui.set_color(d, SPARKLE_COLORS[k % #SPARKLE_COLORS + 1])
+		gui.set_rotation(d, vmath.vector3(0, 0, 45))
+		local angle = (k / count) * 2 * math.pi + math.random() * 0.6
+		local dist = 45 + math.random() * 55
+		local duration = 0.45 + math.random() * 0.35
+		gui.animate(d, "position", vmath.vector3(cx + math.cos(angle) * dist, cy + math.sin(angle) * dist, 0),
+			gui.EASING_OUTCUBIC, duration)
+		gui.animate(d, "scale", vmath.vector3(0.2, 0.2, 1), gui.EASING_INQUAD, duration)
+		gui.animate(d, "color.w", 0, gui.EASING_INQUAD, duration, 0, function() gui.delete_node(d) end)
+	end
+end
+
+local function show_gain(self, points)
+	-- Stack under any "+X" still floating so quick combo hits stay readable.
+	self.gains_active = (self.gains_active or 0) + 1
+	local y = self.H - 205 - 42 * (self.gains_active - 1)
+	float_text(self, "+" .. points, GAIN_COLOR, y, y + 30, 0.75, 0.9)
+	timer.delay(0.9, false, function() self.gains_active = self.gains_active - 1 end)
+	sparkle(self, 6 + 2 * math.min(5, math.floor(points / 10)))
+	-- Bounce the score itself.
+	gui.cancel_animations(self.score_text, "scale")
+	gui.set_scale(self.score_text, vmath.vector3(SCORE_SCALE * 1.35, SCORE_SCALE * 1.35, 1))
+	gui.animate(self.score_text, "scale", vmath.vector3(SCORE_SCALE, SCORE_SCALE, 1), gui.EASING_OUTBACK, 0.35)
+end
+
+local function show_loss(self, points)
+	float_text(self, "-" .. points, LOSS_COLOR, self.H - 185, self.H - 255, 0.6, 0.8)
+	play_sfx("tick")
 end
 
 local function show_combo(self, count)
@@ -157,8 +218,14 @@ function on_message(self, message_id, message)
 		gui.set_enabled(self.overlay, false)
 		gui.set_text(self.level_text, "Level " .. message.level)
 		self.level = message.level
+		local delta = message.score - self.score_target
+		if message.reason == "gain" and delta > 0 then
+			show_gain(self, delta)
+		elseif message.reason == "decay" and delta < 0 then
+			show_loss(self, -delta)
+		end
 		if message.score < self.score_shown then
-			self.score_shown = message.score -- level restarted: snap down
+			self.score_shown = message.score -- drain or level restart: snap down
 			gui.set_text(self.score_text, tostring(message.score))
 		end
 		self.score_target = message.score

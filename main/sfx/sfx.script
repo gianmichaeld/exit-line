@@ -1,7 +1,7 @@
 -- Sound effects player. Anyone can post:
 --   msg.post("/sfx#sfx", "play", { name = "exit", speed = 1.2 })
 --   msg.post("/sfx#sfx", "toggle")   -- sound on/off, saved; replies "sound" to the HUD
--- Sounds: exit, bump, win, lose, hint, menu_open, menu_close, tap (see sfx.go).
+-- Sounds: exit, bump, win, lose, hint, menu_open, menu_close, tap, tick (see sfx.go).
 -- Clips from "Menu SFX" by Kevin Fowler, CC BY (see CREDITS.md).
 
 local SETTINGS_FILE = sys.get_save_file("exitline", "settings")
