@@ -17,7 +17,7 @@ local SAVE_FILE = sys.get_save_file("exitline", "progress")
 local POSITION = hash("position")
 local NORMAL = hash("normal")
 
-local MISS_PENALTY_PERCENT = 1 -- a blocked tap costs this % of the current score, rounded down
+local MISS_PENALTY_PERCENT = 1 -- a blocked tap costs this % of the current score, rounded up, at least 1
 local POINTS_PER_ARROW = 10 -- times the arrow's place in a combo (x1, x2, x3, ...)
 local IDLE_DECAY_PER_SEC = 1 -- score lost per second while waiting for the next tap
 -- Build setting from game.project [exitline] complexity: higher = more, longer lines.
@@ -393,8 +393,9 @@ local function try_move(self, a)
 		if self.combo >= 2 then msg.post(HUD, "combo_break") end
 		self.combo = 0
 		play_sfx("bump")
-		-- No lives: a miss costs a share of the current score (0 below 100 points).
-		local penalty = math.floor(math.max(0, self.score) * MISS_PENALTY_PERCENT / 100)
+		-- No lives: a miss costs a share of the current score, rounded up and
+		-- never less than 1 (so a miss at 0 takes the score below zero).
+		local penalty = math.max(1, math.ceil(math.max(0, self.score) * MISS_PENALTY_PERCENT / 100))
 		self.score = self.score - penalty
 		send_state(self, "miss")
 	end

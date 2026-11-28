@@ -22,8 +22,9 @@ Each arrow is worth 10 points times its place in a combo. Tap the next arrow
 while the previous one is still flying off to keep the combo going:
 a 4-arrow combo scores 10 + 20 + 30 + 40 = 100 points instead of 40.
 
-A blocked tap costs 1% of your current score, rounded down. While you wait
-between moves, the score drains by 1 point per second (never below 0).
+A blocked tap costs 1% of your current score, rounded up, and always at
+least 1 point (so a miss at 0 goes below zero). While you wait between moves,
+a positive score drains by 1 point per second.
 
 ## Building
 
