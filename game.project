@@ -1,5 +1,5 @@
 [project]
-title = Line of Sight
+title = Exit Line
 version = 0.1.0
 
 [bootstrap]
@@ -21,10 +21,10 @@ max_count = 1024
 max_count = 1024
 
 [android]
-package = io.github.johnmichaled.lineofsight
+package = io.github.gianmichaeld.exitline
 version_code = 1
 
-[lineofsight]
+[exitline]
 # Line complexity (float). 1.0 = default; higher = more, longer lines; lower = shorter.
 complexity = 2.0
 # Line density (float 0.1..1). Share of cells covered by lines; 1.0 = every cell.

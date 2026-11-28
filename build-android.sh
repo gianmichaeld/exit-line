@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
-PKG=io.github.johnmichaled.lineofsight
+PKG=io.github.gianmichaeld.exitline
 AVD=arrowout_pixel
 
 if [[ "${1:-}" == "emu" ]]; then
@@ -22,7 +22,7 @@ SETTINGS=()
 if [[ -n "${COMPLEXITY:-}" || -n "${DENSITY:-}" ]]; then
   mkdir -p .internal
   {
-    echo "[lineofsight]"
+    echo "[exitline]"
     if [[ -n "${COMPLEXITY:-}" ]]; then echo "complexity = $COMPLEXITY"; fi
     if [[ -n "${DENSITY:-}" ]]; then echo "density = $DENSITY"; fi
   } > .internal/overrides.ini

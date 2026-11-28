@@ -7,15 +7,15 @@
 # Bump version_code for every release, or Android/Obtainium won't update.
 #
 # Signing key (never commit it; back it up, or you can't ship updates):
-#   LOS_KEYSTORE       default ~/.config/lineofsight/release.keystore
-#   LOS_KEYSTORE_PASS  file holding the password, default <keystore>.pass
-#   LOS_KEY_ALIAS      default lineofsight
+#   EXITLINE_KEYSTORE       default ~/.config/exitline/release.keystore
+#   EXITLINE_KEYSTORE_PASS  file holding the password, default <keystore>.pass
+#   EXITLINE_KEY_ALIAS      default exitline
 set -euo pipefail
 cd "$(dirname "$0")"
 
-KEYSTORE="${LOS_KEYSTORE:-$HOME/.config/lineofsight/release.keystore}"
-KEYPASS="${LOS_KEYSTORE_PASS:-$KEYSTORE.pass}"
-ALIAS="${LOS_KEY_ALIAS:-lineofsight}"
+KEYSTORE="${EXITLINE_KEYSTORE:-$HOME/.config/exitline/release.keystore}"
+KEYPASS="${EXITLINE_KEYSTORE_PASS:-$KEYSTORE.pass}"
+ALIAS="${EXITLINE_KEY_ALIAS:-exitline}"
 if [[ ! -f "$KEYSTORE" || ! -f "$KEYPASS" ]]; then
   echo "Release keystore not found: $KEYSTORE (+ .pass)" >&2
   exit 1
@@ -23,7 +23,7 @@ fi
 
 VERSION=$(sed -n 's/^version = //p' game.project | head -1)
 CODE=$(sed -n 's/^version_code = //p' game.project | head -1)
-echo "Building Line of Sight $VERSION (version code $CODE)"
+echo "Building Exit Line $VERSION (version code $CODE)"
 
 if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
   echo "Warning: uncommitted changes; this build won't match a commit." >&2
@@ -38,7 +38,7 @@ bob --archive --platform armv7-android \
     resolve distclean build bundle
 
 mkdir -p dist
-OUT="dist/LineOfSight-$VERSION.apk"
+OUT="dist/ExitLine-$VERSION.apk"
 cp "$(find bundle-release -name '*.apk' | head -1)" "$OUT"
 
 APKSIGNER=$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)

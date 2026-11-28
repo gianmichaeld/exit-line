@@ -1,8 +1,8 @@
-# Line of Sight
+# Exit Line
 
 A 3D puzzle game for Android. Arrows are drawn as lines on the faces of a cube.
 Tap an arrow and it slides head-first along its own path; if nothing is in its
-line of sight to the edge of the face, it flies off the cube. If another arrow is
+way to the edge of the face, it flies off the cube. If another arrow is
 in the way, it bumps into it and you lose a life. Clear every arrow to win.
 
 Every level is generated procedurally and is guaranteed to be solvable.
@@ -38,19 +38,19 @@ The debug APK contains `armv7`, `arm64` and `x86_64` (for the emulator).
 ### Release builds
 
 ```sh
-./build-release.sh            # signed, ARM-only release APK -> dist/LineOfSight-<version>.apk
+./build-release.sh            # signed, ARM-only release APK -> dist/ExitLine-<version>.apk
 ```
 
 Set the version in `game.project` (`[project] version`, and bump `[android] version_code`
 for every release). Signing uses a keystore kept outside the repo
-(`~/.config/lineofsight/release.keystore` by default; see the script for overrides).
+(`~/.config/exitline/release.keystore` by default; see the script for overrides).
 
 Release certificate SHA-256 (to verify downloads):
-`97:FF:FD:9A:18:15:45:D1:D8:60:B5:B2:06:55:3F:B3:C0:54:27:4E:24:4F:06:52:19:06:92:EC:7D:DB:25:DE`
+`7C:0D:08:2D:18:72:70:38:D2:A5:36:B1:CC:EE:97:20:CA:DA:28:62:1B:7C:BC:3E:7D:67:FE:B1:10:89:08:9D`
 
 ### Level generator settings
 
-In `game.project`, section `[lineofsight]`:
+In `game.project`, section `[exitline]`:
 
 | Setting | Default | Effect |
 |---|---|---|
