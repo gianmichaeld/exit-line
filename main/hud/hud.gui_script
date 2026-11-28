@@ -262,7 +262,7 @@ end
 -- pause menu, and on the level-clear screen. Built last, so it draws over the menu and clear screen.
 
 local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
--- Initials are 2 or 3 letters: the third slot also has a blank (" "), just before A.
+-- Initials are 2 or 3 letters: the third slot also has a blank (" "), just before A (up from A).
 local SLOT_ALPHABETS = { ALPHABET, ALPHABET, " " .. ALPHABET }
 local SLOT_X = { -120, 0, 120 }
 
@@ -858,10 +858,11 @@ function on_input(self, action_id, action)
 		if action.pressed and socket.gettime() >= (self.prompt_unlock_at or 0) then
 			local x, y = action.x, action.y
 			for _, slot in ipairs(self.prompt_slots) do
-				if gui.pick_node(slot.up, x, y) or gui.pick_node(slot.box, x, y) then
+				-- Down (or tapping the letter) goes forward through the alphabet, A -> B -> C; up goes back.
+				if gui.pick_node(slot.down, x, y) or gui.pick_node(slot.box, x, y) then
 					set_slot(slot, slot.index + 1)
 					play_sfx("tap")
-				elseif gui.pick_node(slot.down, x, y) then
+				elseif gui.pick_node(slot.up, x, y) then
 					set_slot(slot, slot.index - 1)
 					play_sfx("tap")
 				end
