@@ -412,19 +412,23 @@ function init(self)
 	start_level(self, level)
 end
 
--- Exit easing: a quick wind-up (pull back a little), then an accelerating
--- launch along the path. Returns the offset in cells and whether it is done.
+-- Exit easing, like a slingshot: ease back to the pulled-back point, then
+-- launch from there, accelerating straight through the start without a pause.
+-- Returns the offset in cells and whether it is done.
 local EXIT_WINDUP_TIME = 0.15
 local EXIT_WINDUP_DIST = 0.35
 local EXIT_LAUNCH_TIME = 0.8
+local EXIT_LAUNCH_POWER = 2 -- ease-in curve: higher = longer hang, sharper whip
 
 local function exit_offset(t, distance)
 	if t < EXIT_WINDUP_TIME then
-		return -EXIT_WINDUP_DIST * math.sin(math.pi * t / EXIT_WINDUP_TIME), false
+		-- Ease out: fast at first, settling at -EXIT_WINDUP_DIST.
+		return -EXIT_WINDUP_DIST * math.sin(0.5 * math.pi * t / EXIT_WINDUP_TIME), false
 	end
 	local u = (t - EXIT_WINDUP_TIME) / EXIT_LAUNCH_TIME
 	if u >= 1 then return distance, true end
-	return distance * u ^ 2.5, false -- ease-in: slow start, fast finish
+	-- Ease in from the pulled-back point to the end of the run.
+	return -EXIT_WINDUP_DIST + (distance + EXIT_WINDUP_DIST) * u ^ EXIT_LAUNCH_POWER, false
 end
 
 function update(self, dt)
